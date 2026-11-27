@@ -779,7 +779,7 @@ export async function getBenchmark(id: string): Promise<Benchmark> {
   await syncRealBackend(REAL_BENCH_IDS.has(id))
   await delay()
   const b = db.benchmarks.find((x) => x.id === id)
-  if (!b) throw new ApiError(404, 'Benchmark 不存在')
+  if (!b) throw new ApiError(404, '评测基准不存在')
   return clone(b)
 }
 

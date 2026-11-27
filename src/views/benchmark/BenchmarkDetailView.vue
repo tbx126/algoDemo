@@ -117,7 +117,7 @@ const scatterPts = computed(() =>
 </script>
 
 <template>
-  <StateView :loading="loading" :error="error">
+  <StateView :loading="loading" :error="error" back-to="/benchmarks" back-label="返回评测基准列表">
     <template v-if="b">
       <div class="border-b border-gray-100 bg-gradient-to-t from-amber-50/50 to-white pt-8 dark:border-gray-800 dark:from-amber-900/10 dark:to-gray-950">
         <div class="container-page">

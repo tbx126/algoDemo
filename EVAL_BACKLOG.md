@@ -29,7 +29,7 @@
 - [x] U3 | P2 | S | src/views/benchmark/BenchmarkListView.vue | 基准卡片：Top 分数缺单位与方向，主指标只在卡片底部小字出现；把「主指标 名称 ↑/↓ 单位」放到分数列上方 | 截图确认
 - [x] U4 | P2 | S | src/views/eval/EvalListView.vue + EvalTable.vue | 评测任务列表只有状态 Tab：增加按评测基准、算法筛选和关键字搜索（筛选写入 URL query，可分享）；算法名不折行 | 截图确认，刷新后筛选保留
 - [x] U5 | P2 | M | src/views/eval/EvalDetailView.vue | 详情页很长（指标卡 → 多个可视化 → 分项 → 日志 → 复现信息）：加页内锚点导航；日志支持「自动换行」切换（现在长行需横向滚动） | 截图确认
-- [ ] U6 | P3 | S | 两个详情页 | 文案统一：「Benchmark 不存在」→「评测基准不存在」，不存在时按钮改为「返回评测基准列表 / 评测任务列表」 | 截图确认
+- [x] U6 | P3 | S | 两个详情页 | 文案统一：「Benchmark 不存在」→「评测基准不存在」，不存在时按钮改为「返回评测基准列表 / 评测任务列表」 | 截图确认
 - [x] U7 | P2 | S | src/views/benchmark/BenchmarkDetailView.vue（如评测详情页同样问题一并处理） | 375px 宽度下页头：「编辑 / 提交评测」按钮与标题同一行，把标题挤成每行 4–5 个字；数据集、评测器 chip 内文字断成多行。窄屏时按钮换到标题下方，chip 内文字不折行（截断 + title） | 375px 截图确认
 
 ## 需人工决定
