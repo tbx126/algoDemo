@@ -121,19 +121,39 @@ const scatterPts = computed(() =>
     <template v-if="b">
       <div class="border-b border-gray-100 bg-gradient-to-t from-amber-50/50 to-white pt-8 dark:border-gray-800 dark:from-amber-900/10 dark:to-gray-950">
         <div class="container-page">
-          <div class="flex flex-wrap items-start gap-4">
-            <div class="min-w-0 flex-1">
-              <p class="flex items-center gap-1.5 text-sm text-gray-500"><Trophy class="size-4 text-amber-500" />评测基准 · <span class="mono">{{ b.name }}</span></p>
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+            <div class="min-w-0 sm:flex-1">
+              <p class="flex min-w-0 items-center gap-1.5 text-sm text-gray-500" :title="`评测基准 · ${b.name}`">
+                <Trophy class="size-4 shrink-0 text-amber-500" />
+                <span class="min-w-0 truncate">评测基准 · <span class="mono">{{ b.name }}</span></span>
+              </p>
               <h1 class="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">{{ b.displayName }}</h1>
               <p class="mt-1 max-w-3xl text-sm text-gray-600 dark:text-gray-400">{{ b.description }}</p>
               <div class="mt-3 flex flex-wrap gap-1.5">
-                <TaskBadge :task="b.task" />
-                <RouterLink :to="`/datasets/${b.datasetId}`" class="chip hover:border-gray-400"><Database class="size-3" />{{ b.datasetId }} · 测试集 {{ b.datasetVersion }}</RouterLink>
-                <button type="button" class="chip mono cursor-pointer hover:border-gray-400" @click="tab = 'rules'">{{ b.evaluator }}@{{ b.evaluatorVersion }}</button>
-                <span class="chip"><Lock class="size-3" />GT 仅平台可见</span>
+                <TaskBadge :task="b.task" class="max-w-full truncate whitespace-nowrap" />
+                <RouterLink
+                  :to="`/datasets/${b.datasetId}`"
+                  class="chip max-w-full whitespace-nowrap hover:border-gray-400"
+                  :title="`${b.datasetId} · 测试集 ${b.datasetVersion}`"
+                >
+                  <Database class="size-3 shrink-0" />
+                  <span class="min-w-0 truncate">{{ b.datasetId }} · 测试集 {{ b.datasetVersion }}</span>
+                </RouterLink>
+                <button
+                  type="button"
+                  class="chip mono max-w-full cursor-pointer whitespace-nowrap hover:border-gray-400"
+                  :title="`${b.evaluator}@${b.evaluatorVersion}`"
+                  @click="tab = 'rules'"
+                >
+                  <span class="min-w-0 truncate">{{ b.evaluator }}@{{ b.evaluatorVersion }}</span>
+                </button>
+                <span class="chip max-w-full whitespace-nowrap" title="GT 仅平台可见">
+                  <Lock class="size-3 shrink-0" />
+                  <span class="min-w-0 truncate">GT 仅平台可见</span>
+                </span>
               </div>
             </div>
-            <div class="flex gap-2">
+            <div class="flex flex-wrap gap-2 sm:shrink-0">
               <button v-if="can.admin" class="btn-default" @click="editOpen = true"><Pencil class="size-4" />编辑</button>
               <RouterLink v-if="can.runEval" :to="`/evals/new?bench=${b.id}`" class="btn-primary"><FlaskConical class="size-4" />提交评测</RouterLink>
             </div>

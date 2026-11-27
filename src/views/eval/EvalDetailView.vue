@@ -133,9 +133,12 @@ async function rerun() {
 <template>
   <StateView :loading="loading && !run" :error="error">
     <div v-if="run" class="container-page pt-8">
-      <div class="flex flex-wrap items-start gap-4">
-        <div class="min-w-0 flex-1">
-          <p class="flex items-center gap-1.5 text-sm text-gray-500"><FlaskConical class="size-4" />评测任务 <span class="mono">{{ run.id }}</span></p>
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+        <div class="min-w-0 sm:flex-1">
+          <p class="flex min-w-0 items-center gap-1.5 text-sm text-gray-500" :title="`评测任务 ${run.id}`">
+            <FlaskConical class="size-4 shrink-0" />
+            <span class="min-w-0 truncate">评测任务 <span class="mono">{{ run.id }}</span></span>
+          </p>
           <h1 class="mt-1 flex flex-wrap items-center gap-2 text-xl font-semibold text-gray-900 dark:text-white">
             <OrgAvatar :org="run.algorithmId.split('/')[0]" :size="22" />
             <RouterLink :to="`/algorithms/${run.algorithmId}`" class="hover:text-brand-600">{{ algoFullLabel(run.algorithmId) }}</RouterLink>
@@ -149,7 +152,7 @@ async function rerun() {
             <span>由 {{ run.submittedBy }} 提交于 {{ fmtDate(run.submittedAt) }}</span>
           </div>
         </div>
-        <div class="flex gap-2">
+        <div class="flex flex-wrap gap-2 sm:shrink-0">
           <button v-if="canCancel" class="btn-danger" @click="cancel"><Ban class="size-4" />取消任务</button>
           <button
             v-else-if="isActive && isOwnerOrAdmin && cancelUnsupported"
