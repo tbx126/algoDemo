@@ -32,6 +32,13 @@
 - [x] U6 | P3 | S | 两个详情页 | 文案统一：「Benchmark 不存在」→「评测基准不存在」，不存在时按钮改为「返回评测基准列表 / 评测任务列表」 | 截图确认
 - [x] U7 | P2 | S | src/views/benchmark/BenchmarkDetailView.vue（如评测详情页同样问题一并处理） | 375px 宽度下页头：「编辑 / 提交评测」按钮与标题同一行，把标题挤成每行 4–5 个字；数据集、评测器 chip 内文字断成多行。窄屏时按钮换到标题下方，chip 内文字不折行（截断 + title） | 375px 截图确认
 
+## H2 拆分 server.py（用户 2026-11-27 批准开始；纯搬移，行为不变）
+
+允许修改测试中 monkeypatch 的替换目标（跟随代码新位置），不允许修改断言。每步都要 57 个测试通过、真实 uvicorn 启动正常、接口路径与注册顺序不变。
+
+- [ ] H2a | P1 | M | backend/server.py → app_state.py + builtin_catalog.py | 抽出共享底座：app_state.py（TZ_CN、iso_now、STATE_FILE 等路径常量、_STATE_LOCK、load/save_state、load/save_dehaze_state、load_dataset_meta、load_dehaze_meta、load_ocr_meta）；builtin_catalog.py（read_*_rows、build_real_*、build_random_algorithm、build_dehaze_*、build_ocr_dataset）。server.py 从中导入，路由不动 | 57 例通过；uvicorn 启动后 /real-api/bootstrap 与 /real-api/evals 返回与拆分前一致
+- [ ] H2b | P1 | M | backend/server.py → backend/evals/ 包 | 评测代码整体移入：constants.py（状态、id 前缀、内置 id）、records.py（_EvalStateStore、记录构造与状态变更）、runners.py（三个后台执行函数）、dispatch.py（通道分发、统一通道、_find_any_*）、queries.py（列表/详情）、api.py（EvalRequest + APIRouter）。依赖一律以模块方式引用（import app_state; app_state.load_state()），测试改为替换源模块属性；server.py 只 include_router | 57 例通过；路由路径与顺序不变；uvicorn 实测
+
 ## 需人工决定
 
 - [x] H1（用户批准，已完成）| backend/server.py:105-106 在 import 时调用 ensure_matrix_evals_sf/pf 启动后台线程（副作用放在模块顶层）。测试已通过 conftest 屏蔽；是否改为 FastAPI startup 事件属于启动行为变化，需要你来决定
