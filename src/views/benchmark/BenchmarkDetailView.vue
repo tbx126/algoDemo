@@ -69,10 +69,23 @@ function sortBy(k: string) {
     sortAsc.value = !b.value!.metrics.find((m) => m.key === k)!.higherIsBetter
   }
 }
-const best = (k: string) => {
-  const m = b.value!.metrics.find((x) => x.key === k)!
-  const vals = (rows.value ?? []).map((r) => r.run.metrics[k]).filter((v) => v != null)
-  return m.higherIsBetter ? Math.max(...vals) : Math.min(...vals)
+const bestByMetric = computed<Record<string, number | null>>(() => {
+  const res: Record<string, number | null> = {}
+  const list = rows.value ?? []
+  if (!b.value || list.length <= 1) return res
+  for (const m of b.value.metrics) {
+    const vals = list
+      .map((r) => r.run.metrics[m.key])
+      .filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    res[m.key] = vals.length ? (m.higherIsBetter ? Math.max(...vals) : Math.min(...vals)) : null
+  }
+  return res
+})
+function isBest(k: string, v: number | null | undefined): boolean {
+  if (!can.value.seeOthersOnBoard) return false
+  if (typeof v !== 'number' || !Number.isFinite(v)) return false
+  const target = bestByMetric.value[k]
+  return target != null && v === target
 }
 const rowKey = (r: { run: { algorithmId: string; algoVersion: string } }) => `${r.run.algorithmId}@${r.run.algoVersion}`
 function toggle(k: string) {
@@ -139,7 +152,7 @@ const scatterPts = computed(() =>
         <div v-if="tab === 'board'">
           <p class="mb-3 text-sm text-gray-500">每个“算法版本”仅取最新一次有效结果上榜。<template v-if="can.seeOthersOnBoard">勾选最多 4 个进行对比；点击列头排序。</template><template v-else>厂商账号仅显示你的算法的成绩与名次，其他厂商的结果不可见。</template></p>
           <StateView :loading="!rows" :empty="rows && !rows.length" empty-text="暂无上榜结果">
-            <div class="card overflow-x-auto">
+            <div class="card scroll-thin overflow-x-auto">
               <table class="table-base">
                 <thead>
                   <tr>
@@ -147,11 +160,23 @@ const scatterPts = computed(() =>
                     <th class="w-12">排名</th>
                     <th>算法</th>
                     <th>版本</th>
-                    <th v-for="m in b.metrics" :key="m.key" class="cursor-pointer text-right select-none hover:text-gray-900 dark:hover:text-white" @click="sortBy(m.key)">
-                      <span class="inline-flex items-center gap-0.5" :class="m.primary ? 'text-gray-900 dark:text-white' : ''">
-                        {{ m.label }}<span v-if="m.unit" class="font-normal text-gray-400">({{ m.unit }})</span>
-                        <ArrowUp v-if="sortKey === m.key && sortAsc" class="size-3" />
-                        <ArrowDown v-else-if="sortKey === m.key" class="size-3" />
+                    <th
+                      v-for="m in b.metrics"
+                      :key="m.key"
+                      :title="m.higherIsBetter ? '越大越好' : '越小越好'"
+                      class="cursor-pointer text-right select-none hover:text-gray-900 dark:hover:text-white"
+                      :class="m.primary ? 'bg-amber-50/70! dark:bg-amber-900/20!' : ''"
+                      @click="sortBy(m.key)"
+                    >
+                      <span class="inline-flex items-center justify-end gap-1" :class="m.primary ? 'font-semibold text-gray-900 dark:text-white' : ''">
+                        <span
+                          v-if="m.primary"
+                          class="chip border-amber-300 bg-amber-50 px-1 py-0 text-[10px] font-medium text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                        >主指标</span>
+                        <span>{{ m.label }}<span v-if="m.unit" class="font-normal text-gray-400">({{ m.unit }})</span></span>
+                        <span class="font-normal text-gray-400 dark:text-gray-500" aria-hidden="true">{{ m.higherIsBetter ? '↑' : '↓' }}</span>
+                        <ArrowUp v-if="sortKey === m.key && sortAsc" class="size-3 shrink-0 text-brand-600 dark:text-brand-500" />
+                        <ArrowDown v-else-if="sortKey === m.key" class="size-3 shrink-0 text-brand-600 dark:text-brand-500" />
                       </span>
                     </th>
                     <th>评测时间</th>
@@ -160,14 +185,31 @@ const scatterPts = computed(() =>
                 <tbody>
                   <tr v-for="r in sorted" :key="r.run.id" class="hover:bg-gray-50 dark:hover:bg-gray-900" :class="selected.includes(rowKey(r)) ? 'bg-brand-50/60 dark:bg-brand-600/10' : ''">
                     <td><input type="checkbox" class="size-4 accent-brand-600" :checked="selected.includes(rowKey(r))" :aria-label="`对比 ${r.algorithm.name}`" @change="toggle(rowKey(r))" /></td>
-                    <td class="mono font-semibold" :class="r.rank <= 3 ? ['text-amber-500', 'text-gray-400', 'text-orange-700'][r.rank - 1] : 'text-gray-500'">{{ r.rank }}</td>
-                    <td>
-                      <RouterLink :to="`/algorithms/${r.algorithm.id}`" class="flex items-center gap-1.5 hover:text-brand-600">
-                        <OrgAvatar :org="r.algorithm.org" :size="16" />{{ algoFullLabel(r.algorithm) }}
+                    <td class="mono whitespace-nowrap font-semibold" :class="r.rank <= 3 ? ['text-amber-500', 'text-gray-400', 'text-orange-700'][r.rank - 1] : 'text-gray-500'">{{ r.rank }}</td>
+                    <td class="whitespace-nowrap" :title="algoFullLabel(r.algorithm)">
+                      <RouterLink
+                        :to="`/algorithms/${r.algorithm.id}`"
+                        class="flex max-w-[180px] items-center gap-1.5 whitespace-nowrap hover:text-brand-600 sm:max-w-[240px]"
+                        :title="algoFullLabel(r.algorithm)"
+                      >
+                        <OrgAvatar :org="r.algorithm.org" :size="16" />
+                        <span class="min-w-0 truncate">{{ algoFullLabel(r.algorithm) }}</span>
                       </RouterLink>
                     </td>
-                    <td><RouterLink :to="`/evals/${r.run.id}`" class="mono text-gray-600 hover:underline dark:text-gray-400">{{ r.run.algoVersion }}</RouterLink></td>
-                    <td v-for="m in b.metrics" :key="m.key" class="mono text-right" :class="[can.seeOthersOnBoard && r.run.metrics[m.key] === best(m.key) ? 'font-semibold text-emerald-600 dark:text-emerald-400' : '', m.primary ? 'bg-gray-50/70 dark:bg-gray-900' : '']">
+                    <td class="whitespace-nowrap"><RouterLink :to="`/evals/${r.run.id}`" class="mono text-gray-600 hover:underline dark:text-gray-400">{{ r.run.algoVersion }}</RouterLink></td>
+                    <td
+                      v-for="m in b.metrics"
+                      :key="m.key"
+                      class="mono text-right whitespace-nowrap"
+                      :class="[
+                        isBest(m.key, r.run.metrics[m.key])
+                          ? 'font-bold text-emerald-600 dark:text-emerald-400'
+                          : m.primary
+                            ? 'font-medium text-gray-900 dark:text-white'
+                            : '',
+                        m.primary ? 'bg-amber-50/40 dark:bg-amber-900/15' : '',
+                      ]"
+                    >
                       {{ fmtMetric(r.run.metrics[m.key], m.unit) }}
                     </td>
                     <td class="whitespace-nowrap text-gray-500">{{ timeAgo(r.run.finishedAt ?? r.run.submittedAt) }}</td>
