@@ -1,0 +1,25 @@
+# EVAL_BACKLOG
+
+由 `/improve-eval` 维护，范围仅限"评测任务"及配套功能。格式：`[状态] ID | 优先级 | 规模 | 涉及文件 | 描述 | 验收标准`
+状态：`[ ]` 待做 · `[x]` 完成 · `[blocked]` 阻塞（写明原因）
+
+## 安全网（先完成，锁定现有行为）
+
+- [ ] S1 | P0 | M | backend/tests/test_eval_api.py | `POST /real-api/evals` 特征测试：按 algorithmId/benchmarkId 分发到 sf / pf / dehaze / cat-dog / unified 五条通道；cat-dog 未知版本 400、版本不存在 404；dehaze 未初始化 503、版本不存在 404；unified 基准不存在 / 算法版本不存在 404；返回的 run 记录字段（id 前缀、status=queued、progress=0、logs 首行、params、evaluatorVersion）。用内存假 state 替换 load_*/save_* 并拦截 threading.Thread，不跑真实评测 | `cd backend && uv run pytest tests/test_eval_api.py` 通过，耗时 < 30 秒，不写 backend/state/ 下任何文件
+- [ ] S2 | P0 | S | backend/tests/test_eval_api.py | `GET /real-api/evals` 列表合并顺序（custom 在前，其后 cat-dog、dehaze、pf、sf）和 `GET /real-api/evals/{id}` 查找优先级（sf → pf → custom → cat-dog → dehaze）、不存在返回 404 | 同上
+- [ ] S3 | P0 | M | backend/tests/test_eval_runners.py | 三个后台执行函数 `_run_eval_bg` / `_run_dehaze_eval_bg` / `_run_unified_eval_bg` 的状态流转：queued→running→succeeded（metrics 等字段写入、同算法版本×基准的旧记录 isLatestValid=False、unified 更新 evalCount）以及异常时 failed + error + `[error]` 日志；用假的 evaluate 函数 | `uv run pytest tests/test_eval_runners.py` 通过
+- [ ] S4 | P1 | S | backend/tests/test_eval_api.py | `GET /real-api/templates/evaluator`（content-type、文件名）与 `POST /real-api/studio/run-eval`（正常透传、异常转 400） | 同上
+
+## 重构（安全网全部完成后才做）
+
+- [ ] R1 | P1 | M | backend/server.py | 三个后台执行函数结构几乎相同（on_progress / 置 running / 成功写结果并下线旧记录 / 失败写 error），抽出共用的"评测记录更新"辅助函数，各通道只保留差异部分 | S3 测试通过，行为不变
+- [ ] R2 | P1 | S | backend/server.py | 三处手工拼装 run 记录（queued 初始字典）字段重复，抽出 `new_eval_run(...)` 构造函数 | S1 测试通过
+- [ ] R3 | P2 | S | backend/server.py | 状态值 "queued"/"running"/"succeeded"/"failed"、id 前缀 "ev-real-"/"ev-dehaze-"/"ev-custom-"、random 算法的假 digest 是魔法字符串，改为模块常量 | 全部测试通过
+- [ ] R4 | P2 | M | backend/server.py → backend/eval/ | 把评测请求模型、通道分发、后台执行、查询从 1800 行的 server.py 移到 `backend/eval/` 包，server.py 只注册路由 | 全部测试通过，路由路径不变
+- [ ] R5 | P2 | S | backend/eval/README.md | 写清评测任务数据流：创建 → 分发通道 → 入队 → 后台执行（EVAL_LOCK）→ 写 state → 查询/排行榜 | 文档与代码一致
+- [ ] R6 | P2 | M | src/api/index.ts → src/api/evals.ts | 评测相关 API（listEvals、getEval、触发评测等）从 1736 行的 index.ts 抽出，index.ts 重新导出保持调用方不变 | `npm run typecheck` 与 `npm run build` 通过
+- [ ] R7 | P3 | M | src/views/eval/EvalDetailView.vue | 288 行，待扫描后决定拆分方式 | typecheck/build 通过
+
+## 需人工决定
+
+（暂无）
