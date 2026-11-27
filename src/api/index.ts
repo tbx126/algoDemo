@@ -855,8 +855,16 @@ export async function listEvals(f: { algorithmId?: string; benchmarkId?: string;
   )
 }
 
+// 真实后端评测记录的 id 前缀（与 backend/server.py、server_fault_api.py、power_forecast_api.py 保持一致）
+const REAL_EVAL_ID_PREFIXES = ['ev-real-', 'ev-dehaze-', 'ev-custom-', 'ev-pf-', 'ev-sf-'] as const
+
+/** 该评测记录是否由真实后端执行（而非前端模拟） */
+export function isRealBackendEval(id: string): boolean {
+  return REAL_EVAL_ID_PREFIXES.some((p) => id.startsWith(p))
+}
+
 export async function getEval(id: string): Promise<EvalRun> {
-  if (id.startsWith('ev-real-') || id.startsWith('ev-dehaze-') || id.startsWith('ev-custom-') || id.startsWith('ev-pf-') || id.startsWith('ev-sf-')) {
+  if (isRealBackendEval(id)) {
     await syncRealBackend(!realBackendAvailable)
     if (realBackendAvailable) {
       const resp = await fetch(`/real-api/evals/${encodeURIComponent(id)}`)
@@ -1002,6 +1010,8 @@ export async function createEval(input: { algorithmId: string; algoVersion: stri
 }
 
 export async function cancelEval(id: string): Promise<void> {
+  // 后端尚无取消接口，真实评测线程无法中止；只允许取消前端模拟的记录
+  if (isRealBackendEval(id)) throw new ApiError(409, '真实评测暂不支持中途取消')
   await delay()
   const r = db.evals.find((x) => x.id === id)
   if (r && (r.status === 'queued' || r.status === 'running')) {

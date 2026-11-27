@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Ban, CircleAlert, Clock, Cpu, FileJson, FlaskConical, Gauge, RotateCw, ScrollText } from 'lucide-vue-next'
-import { cancelEval, createEval, getBenchmark, getEval, ApiError } from '@/api'
+import { cancelEval, createEval, getBenchmark, getEval, isRealBackendEval, ApiError } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
 import { toast } from '@/stores/toast'
@@ -82,7 +82,11 @@ const metricsGridClass = computed(() => {
   return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
 })
 
-const canCancel = computed(() => run.value && (run.value.status === 'queued' || run.value.status === 'running') && (can.value.admin || run.value.submittedBy === user.value.username))
+const isActive = computed(() => !!run.value && (run.value.status === 'queued' || run.value.status === 'running'))
+const isOwnerOrAdmin = computed(() => !!run.value && (can.value.admin || run.value.submittedBy === user.value.username))
+// 真实后端评测暂不支持中途取消（后端无取消接口），按钮置灰并说明原因
+const cancelUnsupported = computed(() => !!run.value && isRealBackendEval(run.value.id))
+const canCancel = computed(() => isActive.value && isOwnerOrAdmin.value && !cancelUnsupported.value)
 
 // 每类指标：优先展示真实评测返回的 perClass，否则按基准降级
 const perClass = computed(() => {
@@ -147,6 +151,14 @@ async function rerun() {
         </div>
         <div class="flex gap-2">
           <button v-if="canCancel" class="btn-danger" @click="cancel"><Ban class="size-4" />取消任务</button>
+          <button
+            v-else-if="isActive && isOwnerOrAdmin && cancelUnsupported"
+            class="btn-default cursor-not-allowed opacity-60"
+            disabled
+            title="真实评测正在后端执行，暂不支持中途取消"
+          >
+            <Ban class="size-4" />取消任务
+          </button>
           <button v-if="can.runEval && (run.status === 'succeeded' || run.status === 'failed' || run.status === 'canceled')" class="btn-default" @click="rerun"><RotateCw class="size-4" />按相同配置重跑</button>
         </div>
       </div>

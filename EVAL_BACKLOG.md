@@ -24,6 +24,6 @@
 
 - [x] H1（用户批准，已完成）| backend/server.py:105-106 在 import 时调用 ensure_matrix_evals_sf/pf 启动后台线程（副作用放在模块顶层）。测试已通过 conftest 屏蔽；是否改为 FastAPI startup 事件属于启动行为变化，需要你来决定
 - H2 | 原 R4：把评测代码从 server.py 移到独立包。会连带移动 load_state/save_state/iso_now/_STATE_LOCK 等 server.py 共享设施、产生循环依赖并需改测试的 monkeypatch 目标，实质是拆分 server.py（与 BACKLOG.md 的 H1 同一决定），不在无人值守中执行
-- H3 | 前端 `cancelEval`（src/api/index.ts）只把本地记录改成 canceled，后端没有取消接口，真实评测线程照常运行；对真实评测记录，下一次轮询会被后端状态覆盖回 running/succeeded。修复需要新增后端取消接口和线程中止机制，属于功能变更
+- [x] H3a（用户批准，已完成：真实评测的取消按钮置灰并说明原因，cancelEval 对真实记录返回 409；后端取消接口 H3b 未做）| 前端 `cancelEval`（src/api/index.ts）只把本地记录改成 canceled，后端没有取消接口，真实评测线程照常运行；对真实评测记录，下一次轮询会被后端状态覆盖回 running/succeeded。修复需要新增后端取消接口和线程中止机制，属于功能变更
 - [x] H4（用户批准，已完成）| `EVAL_LOCK` 只在 SF/PF 通道使用，cat-dog / dehaze / unified 三条通道并发时不与它们互斥，耗时与显存峰值测量可能互相干扰。统一加锁会改变排队行为
 - H5 | 原 R6：前端评测 API 拆到 src/api/evals.ts。agy 评估后发现评测函数依赖 db、syncRealBackend、applyRealBootstrap（含算法/数据集/标签/区域下发等迁移逻辑）、watch(db) 持久化等共享底座，要避免循环导入须先把约 385 行抽到 src/api/core.ts，实质是重组整个前端 API 层。两个方案：①先抽 core.ts，再按领域拆 evals/algorithms/datasets/benchmarks；②先把 applyRealBootstrap 按领域解耦再拆
