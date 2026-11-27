@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
+    { "name": "algohub-backend", "runtimeExecutable": "uv", "runtimeArgs": ["--directory", "backend", "run", "uvicorn", "server:app", "--host", "127.0.0.1", "--port", "8000"], "port": 8000, "url": "http://127.0.0.1:8000" },
     { "name": "algohub-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 5173, "url": "http://127.0.0.1:5173" }
   ]
 }
