@@ -24,7 +24,7 @@
 
 验收：`npm run typecheck` 与 `npm run build` 通过，Claude 在浏览器 1440px 与 375px 宽度下截图确认，亮色/暗色主题都正常；不改后端接口。
 
-- [ ] U1 | P1 | S | src/views/eval/NewEvalView.vue | 「运行参数」batch_size / seed / FP16 会随请求发出，但后端 EvalRequest 不接收，真实评测完全忽略它们，界面在做做不到的承诺。真实后端基准改为只读展示该基准评测器的固定参数并说明「由评测标准固定」，仅前端模拟基准保留可编辑 | 选真实基准时不出现可编辑参数
+- [x] U1 | P1 | S | src/views/eval/NewEvalView.vue | 「运行参数」batch_size / seed / FP16 会随请求发出，但后端 EvalRequest 不接收，真实评测完全忽略它们，界面在做做不到的承诺。真实后端基准改为只读展示该基准评测器的固定参数并说明「由评测标准固定」，仅前端模拟基准保留可编辑 | 选真实基准时不出现可编辑参数
 - [ ] U2 | P1 | S | src/views/benchmark/BenchmarkDetailView.vue | 排行榜：表头标出指标方向（↑ 越大越好 / ↓ 越小越好），每列最优值高亮，主指标列更醒目；算法名不折行（截断 + title） | 截图确认
 - [ ] U3 | P2 | S | src/views/benchmark/BenchmarkListView.vue | 基准卡片：Top 分数缺单位与方向，主指标只在卡片底部小字出现；把「主指标 名称 ↑/↓ 单位」放到分数列上方 | 截图确认
 - [ ] U4 | P2 | S | src/views/eval/EvalListView.vue + EvalTable.vue | 评测任务列表只有状态 Tab：增加按评测基准、算法筛选和关键字搜索（筛选写入 URL query，可分享）；算法名不折行 | 截图确认，刷新后筛选保留

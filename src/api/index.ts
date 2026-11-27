@@ -863,6 +863,16 @@ export function isRealBackendEval(id: string): boolean {
   return REAL_EVAL_ID_PREFIXES.some((p) => id.startsWith(p))
 }
 
+/** 该评测基准当前是否由真实后端执行（而非前端模拟） */
+export function isRealBackendBenchmark(benchmarkId: string): boolean {
+  return realBackendAvailable && REAL_BENCH_IDS.has(benchmarkId)
+}
+
+/** 该「算法 × 基准」组合当前是否会走真实后端评测（与 createEval 真实分支条件一致） */
+export function isRealBackendEvalTarget(algorithmId: string, benchmarkId: string): boolean {
+  return REAL_ALGO_IDS.has(algorithmId) && isRealBackendBenchmark(benchmarkId)
+}
+
 export async function getEval(id: string): Promise<EvalRun> {
   if (isRealBackendEval(id)) {
     await syncRealBackend(!realBackendAvailable)
@@ -898,7 +908,7 @@ export async function createEval(input: { algorithmId: string; algoVersion: stri
   if (input.algorithmId !== REAL_RANDOM_ID && a.task !== b.task) throw new ApiError(400, '算法任务类型与 Benchmark 不匹配')
 
   // 所有真实后端算法（内置或自助上传）× 所有真实后端评测基准：统一走真实后端评测引擎
-  if (realBackendAvailable && REAL_ALGO_IDS.has(input.algorithmId) && REAL_BENCH_IDS.has(input.benchmarkId)) {
+  if (isRealBackendEvalTarget(input.algorithmId, input.benchmarkId)) {
     const resp = await fetch('/real-api/evals', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

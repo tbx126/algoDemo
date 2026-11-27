@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { CircleAlert, CircleCheck, FlaskConical, Lock } from 'lucide-vue-next'
-import { ApiError, createEval, getQueueStatus, listAlgorithms, listBenchmarks } from '@/api'
+import { ApiError, createEval, getQueueStatus, isRealBackendEvalTarget, listAlgorithms, listBenchmarks } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
 import { toast } from '@/stores/toast'
@@ -36,6 +36,7 @@ const versions = computed(() => algo.value?.versions ?? [])
 const ver = computed(() => versions.value.find((v) => v.version === form.version))
 const benchOptions = computed(() => (benches.value ?? []).filter((b) => !algo.value || isUniversal(algo.value.id) || b.task === algo.value.task))
 const algoOptions = computed(() => (algos.value?.items ?? []).filter((a) => !bench.value || isUniversal(a.id) || a.task === bench.value.task))
+const isRealBackend = computed(() => Boolean(form.algo && form.bench && isRealBackendEvalTarget(form.algo, form.bench)))
 
 watch(
   () => form.algo,
@@ -67,7 +68,12 @@ async function submit() {
   if (!ready.value) return
   submitting.value = true
   try {
-    const r = await createEval({ algorithmId: form.algo, algoVersion: form.version, benchmarkId: form.bench, params: { batch_size: form.batch, fp16: form.fp16, seed: form.seed } })
+    const r = await createEval({
+      algorithmId: form.algo,
+      algoVersion: form.version,
+      benchmarkId: form.bench,
+      params: isRealBackend.value ? {} : { batch_size: form.batch, fp16: form.fp16, seed: form.seed },
+    })
     toast(`评测任务 ${r.id} 已提交，进入队列`)
     router.push(`/evals/${r.id}`)
   } catch (e) {
@@ -116,7 +122,11 @@ async function submit() {
           </div>
         </div>
 
-        <fieldset class="grid gap-4 sm:grid-cols-3">
+        <div v-if="isRealBackend">
+          <p class="label">运行参数</p>
+          <p class="hint">该评测基准由标准评测器执行，运行参数由评测标准固定，提交后可在评测详情的「运行参数」中查看实际取值。</p>
+        </div>
+        <fieldset v-else class="grid gap-4 sm:grid-cols-3">
           <legend class="label mb-2">运行参数</legend>
           <div>
             <label class="hint mt-0 mb-1 block" for="f-batch">batch_size</label>
