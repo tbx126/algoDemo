@@ -5,7 +5,10 @@ import SfLineChart, { type SfSeries } from '@/components/serverfault/SfLineChart
 import PfCaseView from './PfCaseView.vue'
 import type { PfEvalVizData } from './types'
 
-const props = withDefaults(defineProps<{ viz: PfEvalVizData; showCases?: boolean }>(), { showCases: true })
+const props = withDefaults(defineProps<{ viz: PfEvalVizData; showCases?: boolean; showBaselines?: boolean }>(), {
+  showCases: true,
+  showBaselines: true,
+})
 
 const caseIdx = ref(0)
 
@@ -47,7 +50,7 @@ const epochMarkers = computed(() => (bestEp.value ? [{ x: bestEp.value.epoch, la
 <template>
   <div class="space-y-5">
     <!-- 0. 参照基线：算法应明显优于不训练的基线 -->
-    <section v-if="viz.baselines?.length" class="card p-5">
+    <section v-if="showBaselines && viz.baselines?.length" class="card p-5">
       <h3 class="mb-1 text-sm font-semibold">参照基线（同一测试集、同一考核口径）</h3>
       <p class="mb-3 text-xs text-gray-500">考核时段：{{ evalHoursText }}，共 {{ (viz.evalHours ?? 0).toLocaleString() }} 个预测小时。基线不训练：持续法直接用前一天曲线，「NWP + 名义曲线」把 NWP 预报代入通用风机功率曲线 / 光伏标准条件效率。</p>
       <div class="grid gap-2 sm:grid-cols-2">

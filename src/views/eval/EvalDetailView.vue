@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { Ban, CircleAlert, Clock, Cpu, FileJson, FlaskConical, Gauge, RotateCw, ScrollText } from 'lucide-vue-next'
+import { Ban, ChevronDown, CircleAlert, Clock, Cpu, FileJson, FlaskConical, Gauge, RotateCw, ScrollText } from 'lucide-vue-next'
 import { cancelEval, createEval, getBenchmark, getEval, isRealBackendEval, ApiError } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
@@ -70,17 +70,24 @@ function downloadResult() {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 
-// 指标卡片自适应列数：1~7 个指标在桌面端单行铺满，8 个指标 4×2 对称排布，避免第二行落单
-const metricsGridClass = computed(() => {
-  const n = bench.value?.metrics.length ?? 0
-  if (n <= 2) return 'grid-cols-2'
-  if (n === 3) return 'grid-cols-2 sm:grid-cols-3'
-  if (n === 4) return 'grid-cols-2 lg:grid-cols-4'
-  if (n === 5) return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
-  if (n === 6) return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
-  if (n === 7) return 'grid-cols-2 sm:grid-cols-4 lg:grid-cols-7'
-  if (n === 8) return 'grid-cols-2 sm:grid-cols-4'
-  return 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-5'
+const primaryMetric = computed(() => primary.value ?? bench.value?.metrics[0])
+const secondaryMetrics = computed(() => (bench.value?.metrics ?? []).filter((m) => m.key !== primaryMetric.value?.key))
+const pfBaselines = computed(() => run.value?.vizPowerForecast?.baselines ?? [])
+/** 基线口径说明（原 PfEvalViz「参照基线」卡片中的说明，合并到评测结果卡后保留） */
+const baselineNote = computed(() => {
+  const h = run.value?.vizPowerForecast?.solarEvalHours
+  if (!pfBaselines.value.length) return ''
+  const hours = h ? `风电全天、光伏 ${h[0]}:00–${h[1]}:00` : '全天'
+  const n = run.value?.vizPowerForecast?.evalHours
+  return `同一测试集、同一考核口径（${hours}${n ? `，共 ${n.toLocaleString()} 个预测小时` : ''}）。基线不训练：持续法直接用前一天曲线，NWP + 名义曲线把 NWP 预报代入通用风机功率曲线 / 光伏标准条件效率。`
+})
+const baselineDelta = computed(() => {
+  if (!pfBaselines.value.length || primaryMetric.value?.key !== 'accuracy_rate') return null
+  const val = run.value?.metrics?.accuracy_rate
+  if (typeof val !== 'number' || !Number.isFinite(val)) return null
+  const accs = pfBaselines.value.map((b) => b.accuracy).filter((v) => Number.isFinite(v))
+  if (!accs.length) return null
+  return val - Math.max(...accs)
 })
 
 const isActive = computed(() => !!run.value && (run.value.status === 'queued' || run.value.status === 'running'))
@@ -221,34 +228,73 @@ async function rerun() {
       </div>
 
       <!-- 指标 -->
-      <div v-if="bench && run.status === 'succeeded'" id="eval-metrics" class="mt-6 grid scroll-mt-32 gap-3" :class="metricsGridClass">
+      <section v-if="bench && run.status === 'succeeded' && primaryMetric" id="eval-metrics" class="card mt-6 scroll-mt-32 p-5">
+        <h2 class="section-title mb-4">评测结果</h2>
         <div
-          v-for="m in bench.metrics"
-          :key="m.key"
-          class="card flex flex-col justify-between p-3.5 sm:p-4"
-          :class="m.primary ? 'border-amber-300 bg-amber-50/30 dark:border-amber-800 dark:bg-amber-950/15' : ''"
+          v-if="primaryMetric"
+          class="grid gap-6"
+          :class="secondaryMetrics.length ? 'lg:grid-cols-[minmax(240px,300px)_1fr] lg:items-start' : ''"
         >
-          <div class="flex items-start justify-between gap-1.5">
-            <p class="text-xs leading-snug text-gray-500">{{ m.label }}</p>
-            <span
-              v-if="m.primary"
-              class="shrink-0 rounded bg-amber-100/80 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-900/50 dark:text-amber-300"
-            >
-              主指标
-            </span>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-medium text-gray-700 dark:text-gray-200">{{ primaryMetric.label }}</span>
+              <span v-if="primaryMetric.primary" class="chip py-0 text-[11px]">主指标</span>
+              <span class="text-xs text-gray-500 dark:text-gray-400">{{ primaryMetric.higherIsBetter ? '越高越好' : '越低越好' }}</span>
+            </div>
+            <p class="mt-2 text-3xl font-semibold tracking-tight tabular-nums text-gray-900 sm:text-4xl dark:text-white">
+              {{ fmtMetric(run.metrics[primaryMetric.key], primaryMetric.unit) }}<span v-if="primaryMetric.unit" class="ml-1 text-base font-normal text-gray-400">{{ primaryMetric.unit }}</span>
+            </p>
+            <div v-if="pfBaselines.length" class="mt-4 space-y-1.5 border-t border-gray-100 pt-3 text-xs dark:border-gray-800">
+              <p
+                v-if="baselineDelta !== null"
+                class="font-medium"
+                :class="
+                  baselineDelta >= 0.05
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : baselineDelta <= -0.05
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-gray-500 dark:text-gray-400'
+                "
+              >
+                <template v-if="Math.abs(baselineDelta) < 0.05">与最佳基线持平</template>
+                <template v-else-if="baselineDelta > 0">高出最佳基线 +{{ baselineDelta.toFixed(1) }} 个百分点</template>
+                <template v-else>低于最佳基线 {{ Math.abs(baselineDelta).toFixed(1) }} 个百分点</template>
+              </p>
+              <div class="space-y-1 text-gray-500 dark:text-gray-400">
+                <div v-for="b in pfBaselines" :key="b.key" class="flex items-center justify-between gap-2">
+                  <span class="truncate">{{ b.name }}</span>
+                  <span class="mono shrink-0 text-gray-700 dark:text-gray-300">{{ b.accuracy }}%</span>
+                </div>
+              </div>
+              <p v-if="baselineNote" class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{{ baselineNote }}</p>
+            </div>
           </div>
-          <p class="mt-2 text-2xl font-semibold tracking-tight tabular-nums text-gray-900 dark:text-white">
-            {{ fmtMetric(run.metrics[m.key], m.unit) }}<span class="ml-0.5 text-sm font-normal text-gray-400">{{ m.unit }}</span>
-          </p>
+
+          <dl
+            v-if="secondaryMetrics.length"
+            class="grid grid-cols-2 gap-x-6 gap-y-4 border-t border-gray-100 pt-4 sm:grid-cols-3 lg:grid-cols-4 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6 dark:border-gray-800"
+          >
+            <div v-for="m in secondaryMetrics" :key="m.key" class="min-w-0">
+              <dt class="text-xs leading-snug text-gray-500 dark:text-gray-400">{{ m.label }}</dt>
+              <dd class="mt-1 text-base font-semibold tabular-nums text-gray-900 dark:text-white">
+                {{ fmtMetric(run.metrics[m.key], m.unit) }}<span v-if="m.unit" class="ml-0.5 text-xs font-normal text-gray-400">{{ m.unit }}</span>
+              </dd>
+            </div>
+          </dl>
         </div>
-      </div>
+      </section>
 
       <!-- 可视化图表 -->
       <div v-if="showViz" id="eval-viz" class="mt-6 scroll-mt-32 space-y-6">
         <!-- 服务器故障检测标准：统一评测器折线图（测试集样本曲线仅管理员可见） -->
         <SfEvalViz v-if="run.status === 'succeeded' && run.vizServerFault" :viz="run.vizServerFault" :show-cases="can.testAccess" />
         <!-- 新能源功率预测标准：5 维折线图可视化（测试集单样本曲线仅管理员可见） -->
-        <PfEvalViz v-if="run.status === 'succeeded' && run.vizPowerForecast" :viz="run.vizPowerForecast" :show-cases="can.testAccess" />
+        <PfEvalViz
+          v-if="run.status === 'succeeded' && run.vizPowerForecast"
+          :viz="run.vizPowerForecast"
+          :show-cases="can.testAccess"
+          :show-baselines="false"
+        />
       </div>
 
       <div class="mt-6 grid gap-6 lg:grid-cols-[1fr_380px]">
@@ -340,11 +386,19 @@ async function rerun() {
           </div>
         </div>
 
-        <!-- 复现信息 -->
-        <aside id="eval-repro" class="min-w-0 scroll-mt-32 space-y-6">
+        <!-- 运行信息 -->
+        <aside id="eval-repro" class="min-w-0 scroll-mt-32">
           <div class="card p-5">
-            <h2 class="section-title mb-3">复现信息</h2>
-            <dl class="space-y-2.5 text-sm">
+            <h2 class="section-title mb-4">运行信息</h2>
+            <div class="space-y-2 text-sm">
+              <div class="flex justify-between gap-3"><span class="flex items-center gap-1 text-gray-500"><Clock class="size-3.5" />总耗时</span><span>{{ fmtDuration(run.durationSec) }}</span></div>
+              <div class="flex justify-between gap-3"><span class="flex items-center gap-1 text-gray-500"><Gauge class="size-3.5" />{{ latencyLabel(task) }}</span><span>{{ run.latencyMs != null ? run.latencyMs + ' ms' : '—' }}</span></div>
+              <div class="flex justify-between gap-3"><span class="flex items-center gap-1 text-gray-500"><Cpu class="size-3.5" />峰值显存</span><span :title="run.peakGpuMemGB == null ? '纯 CPU 运行或未测量' : undefined">{{ run.peakGpuMemGB != null ? run.peakGpuMemGB + ' GB' : run.hardware?.startsWith('CPU') ? '—（CPU 运行）' : '—' }}</span></div>
+              <div class="flex justify-between gap-3"><span class="text-gray-500">开始</span><span>{{ run.startedAt ? fmtDate(run.startedAt) : '—' }}</span></div>
+              <div class="flex justify-between gap-3"><span class="text-gray-500">结束</span><span>{{ run.finishedAt ? fmtDate(run.finishedAt) : '—' }}</span></div>
+            </div>
+
+            <dl class="mt-4 space-y-2.5 border-t border-gray-100 pt-4 text-sm dark:border-gray-800">
               <div><dt class="text-xs text-gray-500">镜像 digest</dt><dd><HashText :value="run.imageDigest ?? ''" :short="30" /></dd></div>
               <div><dt class="text-xs text-gray-500">权重哈希</dt><dd><HashText :value="run.weightsHash ?? ''" :short="30" /></dd></div>
               <div><dt class="text-xs text-gray-500">评测基准</dt><dd class="mono">{{ run.benchmarkId }}</dd></div>
@@ -352,18 +406,18 @@ async function rerun() {
               <div><dt class="text-xs text-gray-500">评测器版本</dt><dd class="mono">{{ bench?.evaluator }}@{{ run.evaluatorVersion }}</dd></div>
               <div><dt class="text-xs text-gray-500">硬件</dt><dd class="flex items-start gap-1"><Cpu class="mt-0.5 size-3.5 shrink-0 text-gray-400" />{{ run.hardware }}</dd></div>
             </dl>
-          </div>
-          <div class="card p-5">
-            <h2 class="section-title mb-3 flex items-center gap-2"><FileJson class="size-4" />运行参数</h2>
-            <pre class="rounded-lg bg-gray-50 p-3 text-xs dark:bg-gray-800/60">{{ JSON.stringify(run.params, null, 2) }}</pre>
-          </div>
-          <div class="card space-y-2 p-5 text-sm">
-            <div class="flex justify-between"><span class="flex items-center gap-1 text-gray-500"><Clock class="size-3.5" />总耗时</span><span>{{ fmtDuration(run.durationSec) }}</span></div>
-            <div class="flex justify-between"><span class="flex items-center gap-1 text-gray-500"><Gauge class="size-3.5" />{{ latencyLabel(task) }}</span><span>{{ run.latencyMs != null ? run.latencyMs + ' ms' : '—' }}</span></div>
-            <div class="flex justify-between"><span class="flex items-center gap-1 text-gray-500"><Cpu class="size-3.5" />峰值显存</span><span :title="run.peakGpuMemGB == null ? '纯 CPU 运行或未测量' : undefined">{{ run.peakGpuMemGB != null ? run.peakGpuMemGB + ' GB' : run.hardware?.startsWith('CPU') ? '—（CPU 运行）' : '—' }}</span></div>
-            <div class="flex justify-between"><span class="text-gray-500">开始</span><span>{{ run.startedAt ? fmtDate(run.startedAt) : '—' }}</span></div>
-            <div class="flex justify-between"><span class="text-gray-500">结束</span><span>{{ run.finishedAt ? fmtDate(run.finishedAt) : '—' }}</span></div>
-            <button v-if="run.status === 'succeeded' && can.runEval" class="btn-default mt-2 w-full" @click="downloadResult"><FileJson class="size-4" />下载评测结果 JSON</button>
+
+            <details class="group mt-4 border-t border-gray-100 pt-4 dark:border-gray-800">
+              <summary class="flex min-h-6 cursor-pointer list-none items-center justify-between py-1 text-sm font-medium text-gray-700 select-none hover:text-gray-900 dark:text-gray-300 dark:hover:text-white [&::-webkit-details-marker]:hidden">
+                <span class="flex items-center gap-1.5"><FileJson class="size-4 text-gray-400" />运行参数</span>
+                <ChevronDown class="size-4 text-gray-400 transition-transform group-open:rotate-180" />
+              </summary>
+              <pre class="scroll-thin mt-3 overflow-x-auto rounded-lg bg-gray-50 p-3 text-xs dark:bg-gray-800/60">{{ JSON.stringify(run.params, null, 2) }}</pre>
+            </details>
+
+            <div v-if="run.status === 'succeeded' && can.runEval" class="mt-4 border-t border-gray-100 pt-4 dark:border-gray-800">
+              <button class="btn-default w-full" @click="downloadResult"><FileJson class="size-4" />下载评测结果 JSON</button>
+            </div>
           </div>
         </aside>
       </div>
