@@ -36,3 +36,4 @@
 - 本阶段提交：H1 lifespan 启动矩阵评测、H4 全通道 EVAL_LOCK、H3a 真实评测不再假装可取消；U1 运行参数、U2 排行榜、U3 基准卡片、U4 任务列表筛选、U5 详情页导航与日志换行、U6 文案、U7 窄屏页头
 - 后端测试 57 个全部通过；前端每项均过 typecheck/build 与浏览器截图检查（1440px/375px、亮/暗色）
 - 剩余：R1b、R7（P3）；需人工决定：H2 拆分 server.py、H3b 后端取消接口、H5 前端 API 层重组；评测标准设计（标准声明指标/可视化、基准表单做选择）待 H2 之后单独立项
+- 2026-11-27 18:40 | H2a 抽出 app_state.py（64 行）与 builtin_catalog.py（661 行） | 通过 | 见本提交 | agy(pro) 纯搬移，server.py 1860→1183 行；验证：57 例通过；路由注册顺序与拆分前逐行一致；被删的 419 行非 import 代码全部原样出现在新文件中；真实 uvicorn 下 /real-api/evals、/real-api/health 与基线逐字节相同，/real-api/bootstrap 唯一差异是猫狗算法卡片里 backend/server.py 的文件大小（文件本身变小，符合预期）；新模块不 import server；删除因搬移而不再使用的 io、Path

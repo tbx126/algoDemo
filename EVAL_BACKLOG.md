@@ -36,7 +36,7 @@
 
 允许修改测试中 monkeypatch 的替换目标（跟随代码新位置），不允许修改断言。每步都要 57 个测试通过、真实 uvicorn 启动正常、接口路径与注册顺序不变。
 
-- [ ] H2a | P1 | M | backend/server.py → app_state.py + builtin_catalog.py | 抽出共享底座：app_state.py（TZ_CN、iso_now、STATE_FILE 等路径常量、_STATE_LOCK、load/save_state、load/save_dehaze_state、load_dataset_meta、load_dehaze_meta、load_ocr_meta）；builtin_catalog.py（read_*_rows、build_real_*、build_random_algorithm、build_dehaze_*、build_ocr_dataset）。server.py 从中导入，路由不动 | 57 例通过；uvicorn 启动后 /real-api/bootstrap 与 /real-api/evals 返回与拆分前一致
+- [x] H2a | P1 | M | backend/server.py → app_state.py + builtin_catalog.py | 抽出共享底座：app_state.py（TZ_CN、iso_now、STATE_FILE 等路径常量、_STATE_LOCK、load/save_state、load/save_dehaze_state、load_dataset_meta、load_dehaze_meta、load_ocr_meta）；builtin_catalog.py（read_*_rows、build_real_*、build_random_algorithm、build_dehaze_*、build_ocr_dataset）。server.py 从中导入，路由不动 | 57 例通过；uvicorn 启动后 /real-api/bootstrap 与 /real-api/evals 返回与拆分前一致
 - [ ] H2b | P1 | M | backend/server.py → backend/evals/ 包 | 评测代码整体移入：constants.py（状态、id 前缀、内置 id）、records.py（_EvalStateStore、记录构造与状态变更）、runners.py（三个后台执行函数）、dispatch.py（通道分发、统一通道、_find_any_*）、queries.py（列表/详情）、api.py（EvalRequest + APIRouter）。依赖一律以模块方式引用（import app_state; app_state.load_state()），测试改为替换源模块属性；server.py 只 include_router | 57 例通过；路由路径与顺序不变；uvicorn 实测
 
 ## 需人工决定
