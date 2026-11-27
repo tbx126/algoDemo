@@ -20,6 +20,17 @@
 - [blocked] R6 | P2 | M | src/api/index.ts → src/api/evals.ts | 评测相关 API（listEvals、getEval、触发评测等）从 1736 行的 index.ts 抽出，index.ts 重新导出保持调用方不变 | `npm run typecheck` 与 `npm run build` 通过 ｜ 阻塞：需先抽出约 385 行与评测无关的共享底座，见 H5
 - [ ] R7 | P3 | M | src/views/eval/EvalDetailView.vue | 288 行，待扫描后决定拆分方式 | typecheck/build 通过
 
+## UI/UX（评测基准、评测任务页面；2026-11-27 浏览器实地走查后整理）
+
+验收：`npm run typecheck` 与 `npm run build` 通过，Claude 在浏览器 1440px 与 375px 宽度下截图确认，亮色/暗色主题都正常；不改后端接口。
+
+- [ ] U1 | P1 | S | src/views/eval/NewEvalView.vue | 「运行参数」batch_size / seed / FP16 会随请求发出，但后端 EvalRequest 不接收，真实评测完全忽略它们，界面在做做不到的承诺。真实后端基准改为只读展示该基准评测器的固定参数并说明「由评测标准固定」，仅前端模拟基准保留可编辑 | 选真实基准时不出现可编辑参数
+- [ ] U2 | P1 | S | src/views/benchmark/BenchmarkDetailView.vue | 排行榜：表头标出指标方向（↑ 越大越好 / ↓ 越小越好），每列最优值高亮，主指标列更醒目；算法名不折行（截断 + title） | 截图确认
+- [ ] U3 | P2 | S | src/views/benchmark/BenchmarkListView.vue | 基准卡片：Top 分数缺单位与方向，主指标只在卡片底部小字出现；把「主指标 名称 ↑/↓ 单位」放到分数列上方 | 截图确认
+- [ ] U4 | P2 | S | src/views/eval/EvalListView.vue + EvalTable.vue | 评测任务列表只有状态 Tab：增加按评测基准、算法筛选和关键字搜索（筛选写入 URL query，可分享）；算法名不折行 | 截图确认，刷新后筛选保留
+- [ ] U5 | P2 | M | src/views/eval/EvalDetailView.vue | 详情页很长（指标卡 → 多个可视化 → 分项 → 日志 → 复现信息）：加页内锚点导航；日志支持「自动换行」切换（现在长行需横向滚动） | 截图确认
+- [ ] U6 | P3 | S | 两个详情页 | 文案统一：「Benchmark 不存在」→「评测基准不存在」，不存在时按钮改为「返回评测基准列表 / 评测任务列表」 | 截图确认
+
 ## 需人工决定
 
 - [x] H1（用户批准，已完成）| backend/server.py:105-106 在 import 时调用 ensure_matrix_evals_sf/pf 启动后台线程（副作用放在模块顶层）。测试已通过 conftest 屏蔽；是否改为 FastAPI startup 事件属于启动行为变化，需要你来决定
