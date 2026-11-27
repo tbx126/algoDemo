@@ -216,3 +216,4 @@ Metric("top_k_acc", "Top-{k} 准确率", True, "%", 1, primary_ok=True,
 - S1 盘点时发现两处**指标名不副实**（已在声明的 `known_issue` 中如实标注，修复会改变排行榜数值，待决定）：
   1. 目标检测的 `map50` 实为 IoU@0.5 下的 F1，`map` 是 F1 × 0.88 的占位数，都没有计算真正的 mAP；
   2. 统一评测通道的 `peakGpuMemGB` / `peak_mem_gb` 固定写 0.25 GB，并未测量。
+- **H6、H7 已修复（2026-11-27）**：检测指标改由 `standards/detection_metrics.py` 计算——按置信度排序贪心匹配、按类别全点插值求 AP，`map50` = mAP@0.5，`map` = mAP@[.5:.95]（COCO 口径），precision / recall 为 IoU 0.5 下全部预测框的统计；统一评测通道的显存峰值改用 `torch.cuda.max_memory_allocated` 实测，无 GPU 或 CPU 推理时不记录（详情页显示「—」）。修复时现有状态中没有检测评测记录、也没有写入 0.25 的记录，因此无需重跑。同时更正 S1 声明中检测框格式：`[x, y, w, h]` 归一化，而不是 `[x_min, y_min, x_max, y_max]`。

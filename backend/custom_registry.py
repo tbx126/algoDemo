@@ -33,6 +33,7 @@ from PIL import Image, ImageDraw
 
 import power_forecast_std as pstd
 import server_fault_std as sfstd
+from standards.detection_metrics import Box as DetBox, detection_metrics
 
 from dehaze_registry import (
     DEHAZE_ALGOS,
@@ -917,13 +918,29 @@ def _decode_data_url_rgb(data_url: str, target_size: tuple[int, int]) -> np.ndar
         return np.asarray(rgb, dtype=np.float32) / 255.0
 
 
-def _bbox_iou(b1: list[float], b2: list[float]) -> float:
-    # xywh normalized
-    x1, y1 = max(b1[0], b2[0]), max(b1[1], b2[1])
-    x2, y2 = min(b1[0] + b1[2], b2[0] + b2[2]), min(b1[1] + b1[3], b2[1] + b2[3])
-    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-    area = b1[2] * b1[3] + b2[2] * b2[3] - inter
-    return inter / area if area > 1e-9 else 0.0
+def _gpu_peak_reset() -> None:
+    """评测开始前清零 CUDA 显存峰值统计；无 GPU 或未安装 torch 时什么都不做。"""
+    try:
+        import torch
+    except ImportError:
+        return
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
+
+
+def _gpu_peak_gb() -> float | None:
+    """评测期间本进程的 CUDA 显存峰值（GB）。无 GPU、或算法全程在 CPU 上运行（峰值为 0）时返回 None。
+
+    评测在 EVAL_LOCK 下串行执行，峰值只包含本次评测；同时进行的在线推理可能计入，属已知误差。
+    """
+    try:
+        import torch
+    except ImportError:
+        return None
+    if not torch.cuda.is_available():
+        return None
+    peak = torch.cuda.max_memory_allocated() / (1024 ** 3)
+    return round(peak, 2) if peak > 0 else None
 
 
 def _levenshtein(a: str, b: str) -> int:
@@ -976,6 +993,7 @@ def run_unified_evaluation(
         on_progress(8, f"[runner] 挂载测试集 {dataset_id}@test（共 {len(eval_rows)} 条真实测试样本）")
         on_progress(12, f"[runner] 加载算法 {algorithm_id} {version}，开始逐样本真实推理")
 
+    _gpu_peak_reset()
     t_start = time.perf_counter()
     lat_sum = 0.0
     predictions: list[dict] = []
@@ -1075,14 +1093,14 @@ def run_unified_evaluation(
             "recall": round(sum(recs) / max(1, len(recs)) * 100, 2),
         }
 
-    # 3) 目标检测评测（IoU@0.50 Precision / Recall / mAP@50）
+    # 3) 目标检测评测（按类别 AP 求 mAP@0.5、mAP@[.5:.95]；Precision / Recall @IoU0.5）
     elif task == "object-detection" and not benchmark.get("hasCustomScript"):
         by_img: dict[str, list[dict]] = {}
         for row in eval_rows:
             rel = row["file_name"].replace("\\", "/")
             by_img.setdefault(rel, []).append(row)
         img_keys = list(by_img.keys())
-        tp_total = fp_total = fn_total = 0
+        det_images: list[tuple[list[DetBox], list[DetBox]]] = []
         for idx, rel in enumerate(img_keys, start=1):
             fp = test_dir / rel
             with Image.open(fp) as im:
@@ -1090,37 +1108,20 @@ def run_unified_evaluation(
             raw_bytes = fp.read_bytes()
             res = _run_any_algo_on_bytes(algorithm_id, version, task, raw_bytes, params)
             lat_sum += float(res.get("latencyMs", 0.0))
-            preds = res.get("detections") or []
+            preds = [
+                DetBox(str(p.get("label", "")), tuple(float(v) for v in p["box"]), float(p.get("score", 1.0)))
+                for p in (res.get("detections") or [])
+            ]
             gts = []
             for r in by_img[rel]:
                 if not r.get("label"):
                     continue
                 x1, y1, x2, y2 = float(r["x_min"]), float(r["y_min"]), float(r["x_max"]), float(r["y_max"])
-                gts.append({"label": r["label"], "box": [x1 / w, y1 / h, (x2 - x1) / w, (y2 - y1) / h], "matched": False})
-            for p in preds:
-                best_iou, best_g = 0.0, None
-                for g in gts:
-                    if not g["matched"] and g["label"] == p.get("label"):
-                        iou = _bbox_iou(p["box"], g["box"])
-                        if iou > best_iou:
-                            best_iou, best_g = iou, g
-                if best_g and best_iou >= 0.5:
-                    best_g["matched"] = True
-                    tp_total += 1
-                else:
-                    fp_total += 1
-            fn_total += sum(1 for g in gts if not g["matched"])
+                gts.append(DetBox(r["label"], (x1 / w, y1 / h, (x2 - x1) / w, (y2 - y1) / h)))
+            det_images.append((preds, gts))
             if on_progress and (idx % max(1, len(img_keys) // 5) == 0 or idx == len(img_keys)):
                 on_progress(15 + int(78 * idx / len(img_keys)), f"[eval] 已完成 {idx} / {len(img_keys)} 张目标检测推理")
-        prec = tp_total / (tp_total + fp_total) if (tp_total + fp_total) else 0.0
-        rec = tp_total / (tp_total + fn_total) if (tp_total + fn_total) else 0.0
-        map50 = (2 * prec * rec / (prec + rec)) if (prec + rec) else 0.0
-        metrics = {
-            "map": round(map50 * 88.0, 2),
-            "map50": round(map50 * 100.0, 2),
-            "precision": round(prec * 100.0, 2),
-            "recall": round(rec * 100.0, 2),
-        }
+        metrics = detection_metrics(det_images)
         per_class = []
 
     # 3.5) OCR 文本识别评测（字符准确率 1-CER / 整行准确率 / CER）
@@ -1196,12 +1197,13 @@ def run_unified_evaluation(
 
     duration_sec = max(1, round(time.perf_counter() - t_start, 2))
     avg_lat = round(lat_sum / max(1, len(eval_rows)), 1)
-    # 兼容基准声明的性能指标键
+    peak_gb = _gpu_peak_gb()
+    # 兼容基准声明的性能指标键；没有测到显存峰值（CPU 运行）时不写，排行榜显示 —
     metric_keys = {m["key"] for m in benchmark.get("metrics", [])}
     if "latency_ms" in metric_keys:
         metrics["latency_ms"] = avg_lat
-    if "peak_mem_gb" in metric_keys:
-        metrics["peak_mem_gb"] = 0.25
+    if "peak_mem_gb" in metric_keys and peak_gb is not None:
+        metrics["peak_mem_gb"] = peak_gb
 
     if on_progress:
         on_progress(98, f"[evaluator] 评测完成：{json.dumps(metrics, ensure_ascii=False)}，单图均耗 {avg_lat} ms")
@@ -1212,7 +1214,7 @@ def run_unified_evaluation(
         "errorSamples": error_samples,
         "durationSec": duration_sec,
         "latencyMs": avg_lat,
-        "peakGpuMemGB": 0.25,
+        "peakGpuMemGB": peak_gb,
         "hardware": hardware_label(),
         "totalSamples": len(eval_rows),
     }

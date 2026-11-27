@@ -73,14 +73,14 @@ OBJECT_DETECTION = Standard(
     interface={
         "style": "per_sample",
         "entry": _PER_SAMPLE,
-        "outputs": {"detections": {"required": True, "desc": "[{label, score, box: [x_min, y_min, x_max, y_max]（0–1 归一化）}]"}},
+        "outputs": {"detections": {"required": True, "desc": "[{label, score, box: [x, y, w, h]（相对图像宽高 0–1 归一化）}]；score 缺省按 1.0"}},
     },
     dataset=_dataset("object-detection"),
     metrics=(
-        Metric("map", "mAP", True, "%", 2,
-               known_issue="并未计算 mAP：当前取值为 IoU@0.5 下的 F1 × 0.88，是占位数，不应作为排名依据"),
+        Metric("map", "mAP@[.5:.95]", True, "%", 2, primary_ok=True,
+               desc="IoU 阈值 0.50–0.95（步长 0.05）下 mAP 的平均（COCO 口径）"),
         Metric("map50", "mAP@50", True, "%", 2, primary_ok=True,
-               known_issue="并未计算 mAP@50（各类别 AP 的平均）：当前取值为 IoU@0.5 下的 F1 = 2PR/(P+R)"),
+               desc="IoU ≥ 0.5 时各类别 AP 的平均；AP 按置信度排序后全点插值计算"),
         Metric("precision", "精确率@IoU0.5", True, "%", 2, desc="全部检测框中命中的比例"),
         Metric("recall", "召回率@IoU0.5", True, "%", 2, desc="全部真值框中被命中的比例"),
     ),

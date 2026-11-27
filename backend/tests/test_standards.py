@@ -131,17 +131,45 @@ def test_图像标准声明的指标与统一评测实际输出一致(tmp_path, 
     assert set(res["metrics"]) == _concrete_keys(STANDARDS[task])
 
 
-def test_平台性能指标只在基准声明时写入(tmp_path, monkeypatch):
+@pytest.mark.parametrize("peak, expect_mem", [(1.37, True), (None, False)])
+def test_平台性能指标_显存峰值按实测写入_测不到时不写(tmp_path, monkeypatch, peak, expect_mem):
+    """latency_ms 总是写入；peak_mem_gb 只在测到 GPU 显存峰值时写入（不再固定 0.25）"""
     _write_dataset(tmp_path, "ocr")
     monkeypatch.setattr(custom_registry, "_resolve_dataset_test_dir", lambda dataset_id: (tmp_path, "/files"))
     monkeypatch.setattr(custom_registry, "_run_any_algo_on_bytes", lambda *a, **k: _fake_algo_output("ocr"))
     monkeypatch.setattr(custom_registry, "hardware_label", lambda: "test-hw")
+    monkeypatch.setattr(custom_registry, "_gpu_peak_gb", lambda: peak)
     keys = [m.key for m in PLATFORM_METRICS]
     bench = {"id": "t-ocr", "task": "ocr", "datasetId": "Admin/test", "metrics": [{"key": k} for k in keys]}
 
     res = custom_registry.run_unified_evaluation("Org/algo", "v1.0.0", bench, {})
 
-    assert set(keys) <= set(res["metrics"])
+    assert "latency_ms" in res["metrics"]
+    assert res["peakGpuMemGB"] == peak
+    assert ("peak_mem_gb" in res["metrics"]) is expect_mem
+    if expect_mem:
+        assert res["metrics"]["peak_mem_gb"] == peak
+
+
+def test_检测评测输出真实mAP_完美预测为100(tmp_path, monkeypatch):
+    """检测框与真值完全重合、类别一致时，mAP@50 与 mAP@[.5:.95] 都应为 100"""
+    _write_dataset(tmp_path, "object-detection")
+    monkeypatch.setattr(custom_registry, "_resolve_dataset_test_dir", lambda dataset_id: (tmp_path, "/files"))
+    monkeypatch.setattr(custom_registry, "hardware_label", lambda: "test-hw")
+
+    def perfect(algorithm_id, version, task, image_bytes, params):
+        # 两张 8×8 图片的真值框（像素坐标）换算成归一化 xywh；两张图内容相同，按调用顺序返回
+        perfect.calls += 1
+        x1, y1, x2, y2 = (0.1, 0.1, 0.5, 0.5) if perfect.calls == 1 else (0.2, 0.2, 0.6, 0.6)
+        return {"detections": [{"label": "人员", "score": 0.9, "box": [x1 / 8, y1 / 8, (x2 - x1) / 8, (y2 - y1) / 8]}], "latencyMs": 1.0}
+
+    perfect.calls = 0
+    monkeypatch.setattr(custom_registry, "_run_any_algo_on_bytes", perfect)
+    bench = {"id": "t-det", "task": "object-detection", "datasetId": "Admin/test", "metrics": []}
+
+    res = custom_registry.run_unified_evaluation("Org/algo", "v1.0.0", bench, {})
+
+    assert res["metrics"] == {"map": 100.0, "map50": 100.0, "precision": 100.0, "recall": 100.0}
 
 
 # ==================== 目录接口 ====================
@@ -154,7 +182,8 @@ def test_标准目录接口列出全部标准与平台指标():
     assert {s["task"] for s in body["standards"]} == set(STANDARDS)
     assert [m["key"] for m in body["platformMetrics"]] == [m.key for m in PLATFORM_METRICS]
     det = next(s for s in body["standards"] if s["task"] == "object-detection")
-    assert next(m for m in det["metrics"] if m["key"] == "map")["known_issue"]
+    assert all(not m["known_issue"] for m in det["metrics"])
+    assert all(not m["known_issue"] for m in body["platformMetrics"])
 
 
 def test_单个标准接口与不存在的任务():

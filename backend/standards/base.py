@@ -106,6 +106,5 @@ PLATFORM_METRICS: tuple[Metric, ...] = (
     Metric("latency_ms", "单样本平均推理耗时", higher_is_better=False, unit="ms", digits=1,
            desc="平台计时：全部测试样本推理耗时的平均值"),
     Metric("peak_mem_gb", "峰值显存", higher_is_better=False, unit="GB", digits=2,
-           desc="平台测量的评测期间显存峰值",
-           known_issue="统一评测通道（自助上传的图像算法）目前固定写入 0.25 GB，并未实际测量"),
+           desc="评测期间本进程 CUDA 显存峰值（torch.cuda.max_memory_allocated）；无 GPU 或 CPU 推理时不记录"),
 )
