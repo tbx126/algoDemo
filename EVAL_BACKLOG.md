@@ -26,7 +26,7 @@
 
 | 页面 | U-a 风格一致 | U-b 信息密度 | U-c 版式疏朗 | U-d 层级清晰 | U-e 状态 | U-f 窄屏 | U-g 暗色 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 评测基准列表 | ⚠️ 大图标标题 + 说明段落，无左侧筛选，与 ResourceList 不同 | ⚠️ 卡片含说明 2 行 + 2 行 chip + 前三名列表 | ⚠️ 卡片偏重 | ✅ | — | — | — |
+| 评测基准列表 | ✅ 左侧任务筛选 + 一行标题/搜索/排序/新建，与 ResourceList 一致（U10） | ✅ 说明 1 行、数据集与评测器合并 1 行 chip（U10） | ✅ | ✅ | ✅ 空状态与 ResourceList 一致 | ✅ 375px 筛选栏移到顶部、无溢出 | ✅ |
 | 评测基准详情 | ✅ | ✅ | ⚠️ 排行榜 8 个指标列横向滚动，表头截断 | ✅ | — | ✅（U7） | — |
 | 评测任务列表 | ⚠️ 页头与 ResourceList 不同 | ⚠️ 首屏被 GPU 队列卡占据 | ⚠️ 算法名、基准名大量截断 | ✅ | ✅（U4） | ✅（U4） | — |
 | 评测任务详情 | ✅（U8） | ✅ 顶层卡片 19→9、页面约 2960→2640px；主指标与基线对比在首屏（U8） | ✅ 侧栏合并为一张「运行信息」，运行参数默认折叠（U8） | ✅ 主指标大号突出，其余指标紧凑列表（U8） | — | ✅ 375px 无横向溢出 | ✅ |
@@ -37,7 +37,7 @@
 
 - [x] U8 | P1 | M | src/views/eval/EvalDetailView.vue | 评测详情精简（U-b/U-c/U-d）：主指标单独突出，其余指标改为紧凑的指标表（不再一指标一卡）；参照基线并入指标区（与主指标对比）；复现信息、运行参数、耗时与显存合并为一张「运行信息」卡，运行参数默认折叠；顶层卡片数明显减少 | typecheck/build；1440/375、亮/暗截图前后对比，顶层卡片数减少、首屏可见主指标与基线对比；控制台无报错
 - [ ] U9 | P1 | M | src/views/eval/EvalListView.vue + EvalTable.vue | 评测任务列表：GPU 队列卡改为页头右侧一行状态；页头与 ResourceList 对齐；表格算法/基准列显示简称并完整 title，不再截成「Admin/新能源功率预测（LightG…」 | 截图对比
-- [ ] U10 | P1 | M | src/views/benchmark/BenchmarkListView.vue | 评测基准列表向 ResourceList 看齐：左侧按任务筛选、一行标题/搜索/排序/主按钮；卡片减负（说明 1 行、chip 合并为 1 行） | 截图对比
+- [x] U10 | P1 | M | src/views/benchmark/BenchmarkListView.vue | 评测基准列表向 ResourceList 看齐：左侧按任务筛选、一行标题/搜索/排序/主按钮；卡片减负（说明 1 行、chip 合并为 1 行） | 截图对比
 - [ ] U11 | P2 | S | src/views/benchmark/BenchmarkDetailView.vue | 排行榜指标列过多：默认显示主指标 + 前 3 个指标，其余通过「全部指标」开关展开 | 截图
 
 ## 标准设计（新一轮，按标准覆盖矩阵）
@@ -89,6 +89,8 @@
 - [x] H2b | P1 | M | backend/server.py → backend/evals/ 包 | 评测代码整体移入：constants.py（状态、id 前缀、内置 id）、records.py（_EvalStateStore、记录构造与状态变更）、runners.py（三个后台执行函数）、dispatch.py（通道分发、统一通道、_find_any_*）、queries.py（列表/详情）、api.py（EvalRequest + APIRouter）。依赖一律以模块方式引用（import app_state; app_state.load_state()），测试改为替换源模块属性；server.py 只 include_router | 57 例通过；路由路径与顺序不变；uvicorn 实测
 
 ## 需人工决定
+
+- H8 | U10 后续：评测基准列表的任务筛选栏与 ResourceList 重复约 5 行分组逻辑和一段筛选栏模板。抽成共用组件需要修改 src/components/layout/ResourceList.vue（不在 /improve-eval 范围内），是否允许？
 
 - [x] H1（用户批准，已完成）| backend/server.py:105-106 在 import 时调用 ensure_matrix_evals_sf/pf 启动后台线程（副作用放在模块顶层）。测试已通过 conftest 屏蔽；是否改为 FastAPI startup 事件属于启动行为变化，需要你来决定
 - H2 | 原 R4：把评测代码从 server.py 移到独立包。会连带移动 load_state/save_state/iso_now/_STATE_LOCK 等 server.py 共享设施、产生循环依赖并需改测试的 monkeypatch 目标，实质是拆分 server.py（与 BACKLOG.md 的 H1 同一决定），不在无人值守中执行
