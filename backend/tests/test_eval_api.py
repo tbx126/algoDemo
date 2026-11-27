@@ -784,3 +784,19 @@ def test_工作室批量评测_异常转为400(monkeypatch):
     resp = TestClient(server.app).post("/real-api/studio/run-eval", json={"nodes": [], "edges": []})
     assert resp.status_code == 400
     assert resp.json()["detail"] == "流程图缺少输出节点"
+
+
+# ==================== 启动行为：矩阵评测只在服务启动（lifespan）时触发 ====================
+
+
+def test_仅导入server不会启动矩阵评测而服务启动时会(monkeypatch):
+    """import server 不触发矩阵评测；TestClient 以上下文方式启动应用时才调用 SF/PF 的矩阵补齐"""
+    calls = []
+    monkeypatch.setattr(server, "ensure_matrix_evals_sf", lambda: calls.append("sf"))
+    monkeypatch.setattr(server, "ensure_matrix_evals_pf", lambda: calls.append("pf"))
+
+    TestClient(server.app)  # 不进入上下文：不触发 lifespan
+    assert calls == []
+
+    with TestClient(server.app):
+        assert calls == ["sf", "pf"]

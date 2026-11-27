@@ -14,6 +14,7 @@ import json
 import threading
 import zipfile
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -94,7 +95,18 @@ OCR_DATA_DIR = ROOT / "data" / "sroie-ocr-dataset"
 OCR_META_FILE = OCR_DATA_DIR / "meta.json"
 TZ_CN = timezone(timedelta(hours=8))
 
-app = FastAPI(title="AlgoHub Real Backend", version="0.1.0")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """服务启动时在后台补齐 SF/PF 标准的「全部算法 × 全部基准」矩阵评测。
+
+    放在 lifespan 而不是模块顶层：仅 import server（测试、脚本）时不会启动后台评测线程。
+    """
+    ensure_matrix_evals_sf()
+    ensure_matrix_evals_pf()
+    yield
+
+
+app = FastAPI(title="AlgoHub Real Backend", version="0.1.0", lifespan=_lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -104,8 +116,6 @@ app.add_middleware(
 # 服务器故障检测标准 & 功率预测标准路由：必须先于通用 /real-api/algorithms/Admin/{algo_name}/infer 注册
 app.include_router(router_sf)
 app.include_router(router_pf)
-ensure_matrix_evals_sf()
-ensure_matrix_evals_pf()
 
 _STATE_LOCK = threading.Lock()
 

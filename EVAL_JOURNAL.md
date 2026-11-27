@@ -19,3 +19,4 @@
 - 返工 2 次（S1 隔离漏洞、S3 遗漏分支），失败 0 次；agy 登录失效暂停 1 次
 - 剩余可做：R1b（P3，布尔开关与 lambda 风格统一）、R7（P3，EvalDetailView 拆分，前端无测试只能靠 typecheck/build）
 - 需人工决定：H1 import 时启动矩阵评测线程是否改为 startup 事件；H2 评测代码移出 server.py（即拆分 server.py）；H3 取消评测只改前端；H4 EVAL_LOCK 未覆盖全部通道；H5 前端 API 层重组
+- 2026-11-27 15:40 | H1 矩阵评测改为 lifespan 启动 | 通过 | 见本提交 | 用户批准；Claude 直接实现（小于委派成本）；新增 1 例测试验证 import 不触发、TestClient 上下文启动时触发；54 例通过；真实 uvicorn 启动日志出现 Application startup complete，/real-api/evals 返回 21 条

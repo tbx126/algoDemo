@@ -140,7 +140,7 @@ cd backend; uv run pytest
 ```
 
 ### 测试隔离机制
-- **屏蔽导入期后台线程（`backend/tests/conftest.py`）**：在首次 `import server` 前，把 `power_forecast_api.ensure_matrix_evals_pf` 和 `server_fault_api.ensure_matrix_evals_sf` 替换为 `_noop`，避免测试导入阶段启动全量矩阵评测线程。
+- **兜底屏蔽矩阵评测线程（`backend/tests/conftest.py`）**：矩阵评测已移到 `lifespan`，仅 import 不会启动；conftest 仍在首次 `import server` 前把 `power_forecast_api.ensure_matrix_evals_pf` 和 `server_fault_api.ensure_matrix_evals_sf` 替换为 `_noop`，避免测试导入阶段启动全量矩阵评测线程。
 - **API 层隔离（`backend/tests/test_eval_api.py` 的 `eval_env`）**：
   - `monkeypatch` 替换 `server` 中的 `load_state`/`save_state`、`load_dehaze_state`/`save_dehaze_state`、`load_custom_state`/`save_custom_state` 为内存对象，并让 `load_dataset_meta`/`load_dehaze_meta` 抛错以防误读磁盘。
   - 仅替换 `server.threading` 为 `SimpleNamespace(Thread=FakeThread, Lock=threading.Lock)`，既能捕获后台线程目标与参数而不实际执行，又不影响 `TestClient` 内部 `anyio` 线程。
@@ -153,6 +153,6 @@ cd backend; uv run pytest
 
 ## 7. 已知问题与待决定事项
 
-- **`server.py` 导入即启动 SF/PF 矩阵评测线程**：模块顶层直接执行 `ensure_matrix_evals_sf()` 与 `ensure_matrix_evals_pf()`，未纳入 FastAPI `lifespan` 或配置开关控制，测试必须依赖 `conftest.py` 在导入前抢先 monkeypatch。
+- ~~`server.py` 导入即启动 SF/PF 矩阵评测线程~~：已改为在 FastAPI `lifespan` 中启动（`_lifespan`），仅 `import server` 不再启动后台线程；`conftest.py` 中的屏蔽保留作兜底。
 - **评测核心逻辑仍耦合在约 1800 行的 `backend/server.py` 中**：`EvalRequest`、`_EvalStateStore`、`_update_eval_run`、`_new_queued_eval_run`、`_mark_eval_*`、三个 `_run_*_bg` 以及 `trigger_real_eval` / `_trigger_unified_eval` / `list_real_evals` / `get_real_eval` 等评测逻辑尚未像 `server_fault_api.py` 和 `power_forecast_api.py` 那样拆分为独立模块。
 - **后端缺少统一互斥与任务取消能力**：`cat-dog` / `dehaze` / `unified` 通道目前未使用 `eval_lock.EVAL_LOCK`，并发触发时未与 SF/PF 评测执行期互斥；前端 `cancelEval` 仅修改本地 `db.evals` 状态，后端无对应的取消接口，已入队或运行中的真实后台线程不会被中止。

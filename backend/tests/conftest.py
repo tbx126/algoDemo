@@ -1,4 +1,8 @@
-"""pytest 全局配置：在首次导入 server 前屏蔽后台矩阵评测自启线程"""
+"""pytest 全局配置：把 backend 加入 sys.path，并兜底屏蔽 SF/PF 矩阵评测线程。
+
+server.py 已改为在 lifespan 中启动矩阵评测（仅 import 不会启动）；这里仍替换为空函数，
+防止某个测试用 `with TestClient(app)` 触发 lifespan 时跑真实评测。
+"""
 import sys
 from pathlib import Path
 
