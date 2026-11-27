@@ -3,6 +3,54 @@
 由 `/improve-eval` 维护，范围仅限"评测任务"及配套功能。格式：`[状态] ID | 优先级 | 规模 | 涉及文件 | 描述 | 验收标准`
 状态：`[ ]` 待做 · `[x]` 完成 · `[blocked]` 阻塞（写明原因）
 
+## 标准覆盖矩阵（2026-11-28 完整扫描）
+
+✅ 完成 · ⚠️ 有但不对或不全 · ❌ 没有 · 「真实」= 真实后端，「模拟」= 前端模拟已标注，「无」= 未实现
+
+| 任务类型 | A 接口与文件 | B 数据集格式 | C 指标设计 | D 结果可信度 | E 稳定性 | F 呈现 | G 实现方式 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 图像识别 | ✅ | ✅ | ⚠️ Top-K 已声明参数，基准未用 Top-5 | ⚠️ 有随机基线算法；无已知答案测试 | ✅ | ⚠️ 基准页未说明算法需提供什么、指标含义 | 真实 |
+| 图像去雾 | ✅ | ✅ | ✅ PSNR/SSIM | ⚠️ DCP 可作基线；无已知答案测试 | ✅ | ⚠️ 同上 | 真实 |
+| 目标检测 | ✅ | ✅ | ✅ mAP@0.5、mAP@[.5:.95] | ⚠️ 有 mAP 已知答案测试；无参照基线 | ✅ | ⚠️ 无可视化与错误样本 | 真实（仅自建基准） |
+| OCR | ✅ | ✅ | ✅ 字符准确率/整行准确率/CER | ⚠️ 无已知答案测试与基线 | ✅ | ⚠️ 未见内置 OCR 评测基准（待查） | 真实 |
+| 语义分割 / 实例分割 / 关键点 | ❌ | ⚠️ 仅前端 labels 规范 | ⚠️ 仅前端 PRESETS（mIoU） | ❌ | ❌ | ❌ | 无 |
+| 功率预测 | ✅ 模板 + 自助上传说明 | ✅ | ✅ | ⚠️ 有两条参照基线；无「完美预测满分」测试 | ✅ | ✅ | 真实 |
+| 服务器故障检测 | ✅ | ✅ | ✅ | ⚠️ 有指标已知答案测试；结果无参照基线 | ✅ 含因果性检查 | ✅ | 真实 |
+| 信号处理 / 优化求解 / 自定义 | ❌ | ⚠️ 仅前端 labels 规范 | ❌ | ❌ | ❌ | ❌ | 无 |
+
+共性缺口：后端 `GET /real-api/standards` 已有接口、指标口径、数据集格式的声明，但前端没有任何页面读取它（F）。
+
+## 页面体验矩阵（2026-11-28 完整扫描，1440px；— 表示本轮未查）
+
+参照：算法 / 数据集列表（`ResourceList`：左侧任务筛选 + 一行标题/搜索/排序/主按钮 + 紧凑卡片）与详情页（页头 + chip 行 + 下划线 Tab + 左正文右 360px 侧栏）。
+
+| 页面 | U-a 风格一致 | U-b 信息密度 | U-c 版式疏朗 | U-d 层级清晰 | U-e 状态 | U-f 窄屏 | U-g 暗色 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 评测基准列表 | ⚠️ 大图标标题 + 说明段落，无左侧筛选，与 ResourceList 不同 | ⚠️ 卡片含说明 2 行 + 2 行 chip + 前三名列表 | ⚠️ 卡片偏重 | ✅ | — | — | — |
+| 评测基准详情 | ✅ | ✅ | ⚠️ 排行榜 8 个指标列横向滚动，表头截断 | ✅ | — | ✅（U7） | — |
+| 评测任务列表 | ⚠️ 页头与 ResourceList 不同 | ⚠️ 首屏被 GPU 队列卡占据 | ⚠️ 算法名、基准名大量截断 | ✅ | ✅（U4） | ✅（U4） | — |
+| 评测任务详情 | ⚠️ 指标全宽卡片墙，与详情页「正文 + 侧栏」不同 | ❌ 19 个顶层卡片、约 3000px；8 个指标卡平铺两行；基线单独成卡 | ❌ 复现信息 / 运行参数 / 耗时拆成 3 张侧栏卡 | ⚠️ 主指标只靠角标区分 | — | ✅（U7） | — |
+| 发起评测 | ✅ | ✅ | ✅ | ✅ | — | — | — |
+| 新建评测基准 | ✅ | ✅ | ✅ | ✅ | — | — | — |
+
+## UI/UX（新一轮，按页面体验矩阵）
+
+- [ ] U8 | P1 | M | src/views/eval/EvalDetailView.vue | 评测详情精简（U-b/U-c/U-d）：主指标单独突出，其余指标改为紧凑的指标表（不再一指标一卡）；参照基线并入指标区（与主指标对比）；复现信息、运行参数、耗时与显存合并为一张「运行信息」卡，运行参数默认折叠；顶层卡片数明显减少 | typecheck/build；1440/375、亮/暗截图前后对比，顶层卡片数减少、首屏可见主指标与基线对比；控制台无报错
+- [ ] U9 | P1 | M | src/views/eval/EvalListView.vue + EvalTable.vue | 评测任务列表：GPU 队列卡改为页头右侧一行状态；页头与 ResourceList 对齐；表格算法/基准列显示简称并完整 title，不再截成「Admin/新能源功率预测（LightG…」 | 截图对比
+- [ ] U10 | P1 | M | src/views/benchmark/BenchmarkListView.vue | 评测基准列表向 ResourceList 看齐：左侧按任务筛选、一行标题/搜索/排序/主按钮；卡片减负（说明 1 行、chip 合并为 1 行） | 截图对比
+- [ ] U11 | P2 | S | src/views/benchmark/BenchmarkDetailView.vue | 排行榜指标列过多：默认显示主指标 + 前 3 个指标，其余通过「全部指标」开关展开 | 截图
+
+## 标准设计（新一轮，按标准覆盖矩阵）
+
+- [ ] B1 | P1 | M | src/views/benchmark/BenchmarkDetailView.vue、src/api | 「评测规则」读取 `GET /real-api/standards/{task}`：展示算法需提供的文件与入口签名、数据集格式、每个指标的口径说明（F，覆盖全部真实任务） | 截图：图像与时序基准各一个
+- [ ] B2 | P1 | S | backend/tests | 图像识别、OCR、去雾指标的已知答案测试（完美预测满分、全错为 0 / 预期值）（D） | pytest 通过
+- [ ] B3 | P2 | S | backend/server_fault_std.py | 服务器故障检测结果加入参照基线（如「全判正常」「CPU 阈值规则」），与功率预测一致（D） | 已知答案测试 + 评测详情可见
+- [ ] B4 | P2 | M | 前端说明 | 分割 / 关键点 / 信号处理 / 优化求解：在前端给出标准说明（A/B/C），并标注「未接入真实评测」（G） | 截图
+- [ ] B5 | P2 | S | 待查 | OCR 有真实数据集但评测基准列表中没有内置 OCR 基准，查清原因 | 结论记入本文件
+## 正确性与稳定性
+
+- 2026-11-28 完整扫描：后端 102 例测试通过、前端 typecheck 通过，未发现 P0；稳定性缺口见矩阵 D 列（参照基线、已知答案测试），已转为 B2、B3。
+
 ## 安全网（先完成，锁定现有行为）
 
 - [x] S1 | P0 | M | backend/tests/test_eval_api.py | `POST /real-api/evals` 特征测试：按 algorithmId/benchmarkId 分发到 sf / pf / dehaze / cat-dog / unified 五条通道；cat-dog 未知版本 400、版本不存在 404；dehaze 未初始化 503、版本不存在 404；unified 基准不存在 / 算法版本不存在 404；返回的 run 记录字段（id 前缀、status=queued、progress=0、logs 首行、params、evaluatorVersion）。用内存假 state 替换 load_*/save_* 并拦截 threading.Thread，不跑真实评测 | `cd backend && uv run pytest tests/test_eval_api.py` 通过，耗时 < 30 秒，不写 backend/state/ 下任何文件
@@ -10,7 +58,7 @@
 - [x] S3 | P0 | M | backend/tests/test_eval_runners.py | 三个后台执行函数 `_run_eval_bg` / `_run_dehaze_eval_bg` / `_run_unified_eval_bg` 的状态流转：queued→running→succeeded（metrics 等字段写入、同算法版本×基准的旧记录 isLatestValid=False、unified 更新 evalCount）以及异常时 failed + error + `[error]` 日志；用假的 evaluate 函数 | `uv run pytest tests/test_eval_runners.py` 通过
 - [x] S4 | P1 | S | backend/tests/test_eval_api.py | `GET /real-api/templates/evaluator`（content-type、文件名）与 `POST /real-api/studio/run-eval`（正常透传、异常转 400） | 同上
 
-## 重构（安全网全部完成后才做）
+## 重构（2026-11-28 起降为 P3，只在阻碍其他条目时做）
 
 - [x] R1 | P1 | M | backend/server.py | 三个后台执行函数结构几乎相同（on_progress / 置 running / 成功写结果并下线旧记录 / 失败写 error），抽出共用的"评测记录更新"辅助函数，各通道只保留差异部分 | S3 测试通过，行为不变
 - [ ] R1b | P3 | S | backend/server.py | R1 后续（agy 审阅意见）：_mark_eval_succeeded 的 set_hardware/touch_updated_at 布尔开关不直观；_run_*_bg 中多参数 lambda 与 _st/_cst 占位参数风格不统一，可统一为局部 def；过长单行折行。不建议再抽"生命周期模板"，以免过度抽象 | 全部测试通过
