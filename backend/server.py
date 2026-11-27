@@ -1088,6 +1088,33 @@ class EvalRequest(BaseModel):
     submittedBy: str = "admin"
 
 
+# 评测任务生命周期状态常量
+EVAL_STATUS_QUEUED = "queued"
+EVAL_STATUS_RUNNING = "running"
+EVAL_STATUS_SUCCEEDED = "succeeded"
+EVAL_STATUS_FAILED = "failed"
+
+# 各评测通道的评测记录 ID 前缀
+EVAL_ID_PREFIX_CAT_DOG = "ev-real-"
+EVAL_ID_PREFIX_DEHAZE = "ev-dehaze-"
+EVAL_ID_PREFIX_CUSTOM = "ev-custom-"
+
+# 内置随机基线算法的固定镜像摘要与权重哈希占位值
+RANDOM_IMAGE_DIGEST = "sha256:random0000000000000000000000000000000000000000000000000000000001"
+RANDOM_WEIGHTS_HASH = "sha256:none000000000000000000000000000000000000000000000000000000000000"
+
+# 评测路由分发与查找使用的内置算法及基准 ID
+RANDOM_ALGO_ID = "Admin/random"
+CAT_DOG_ALGO_ID = "Admin/cat-dog-classifier"
+CAT_DOG_BENCH_ID = "cat-dog-cls-bench"
+DEHAZE_BENCH_ID = "dehaze-bench"
+
+
+def _next_eval_id(prefix: str, existing: list) -> str:
+    """按当前通道已有评测数量生成顺序评测 ID。"""
+    return f"{prefix}{1001 + len(existing)}"
+
+
 @dataclass(frozen=True)
 class _EvalStateStore:
     """一个评测通道的状态存储：用哪把锁、如何读写 state。
@@ -1164,7 +1191,7 @@ def _new_queued_eval_run(
         "algorithmId": req.algorithmId,
         "algoVersion": req.algoVersion,
         "benchmarkId": req.benchmarkId,
-        "status": "queued",
+        "status": EVAL_STATUS_QUEUED,
         "progress": 0,
         "submittedBy": req.submittedBy,
         "submittedAt": iso_now(),
@@ -1181,7 +1208,7 @@ def _new_queued_eval_run(
 
 def _mark_eval_running(run: dict, start_log: str) -> None:
     """将评测记录标记为 running，写入开始时间并追加启动日志。"""
-    run["status"] = "running"
+    run["status"] = EVAL_STATUS_RUNNING
     run["startedAt"] = iso_now()
     run["logs"].append(start_log)
 
@@ -1205,7 +1232,7 @@ def _mark_eval_succeeded(
             and other["benchmarkId"] == run["benchmarkId"]
         ):
             other["isLatestValid"] = False
-    run["status"] = "succeeded"
+    run["status"] = EVAL_STATUS_SUCCEEDED
     run["progress"] = 100
     run["finishedAt"] = iso_now()
     run["metrics"] = res["metrics"]
@@ -1224,7 +1251,7 @@ def _mark_eval_succeeded(
 
 def _mark_eval_failed(run: dict, exc: Exception) -> None:
     """将评测记录标记为 failed，写入结束时间、错误详情与失败日志。"""
-    run["status"] = "failed"
+    run["status"] = EVAL_STATUS_FAILED
     run["finishedAt"] = iso_now()
     run["error"] = str(exc)
     run["logs"].append(f"[error] 评测失败：{exc}")
@@ -1234,11 +1261,15 @@ def _run_eval_bg(eval_id: str, algorithm_id: str, version: str):
     on_progress = _make_progress_callback(_CAT_DOG_EVAL_STORE, eval_id)
 
     try:
-        hw = "CPU · Python random" if algorithm_id == "Admin/random" else hardware_label()
+        hw = "CPU · Python random" if algorithm_id == RANDOM_ALGO_ID else hardware_label()
         start_log = f"[scheduler] 开始在 {hw} 上执行真实评测"
         _update_eval_run(_CAT_DOG_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_running(run, start_log))
 
-        res = evaluate_random_on_test(on_progress=on_progress) if algorithm_id == "Admin/random" else evaluate_version_on_test(version, on_progress=on_progress)
+        res = (
+            evaluate_random_on_test(on_progress=on_progress)
+            if algorithm_id == RANDOM_ALGO_ID
+            else evaluate_version_on_test(version, on_progress=on_progress)
+        )
 
         _update_eval_run(
             _CAT_DOG_EVAL_STORE,
@@ -1247,7 +1278,10 @@ def _run_eval_bg(eval_id: str, algorithm_id: str, version: str):
                 run,
                 st,
                 res,
-                done_log=f"[done] 真实评测完成：{res['correctSamples']}/{res['totalSamples']} 正确，平均单图 {res['latencyMs']} ms，已更新排行榜",
+                done_log=(
+                    f"[done] 真实评测完成：{res['correctSamples']}/{res['totalSamples']} 正确，"
+                    f"平均单图 {res['latencyMs']} ms，已更新排行榜"
+                ),
                 touch_updated_at=True,
             ),
         )
@@ -1273,7 +1307,10 @@ def _run_dehaze_eval_bg(eval_id: str, algo_id: str):
                 run,
                 st,
                 res,
-                done_log=f"[done] 真实评测完成：PSNR={res['metrics']['psnr']:.2f} dB，SSIM={res['metrics']['ssim']:.4f}，平均单图 {res['latencyMs']} ms，已更新排行榜",
+                done_log=(
+                    f"[done] 真实评测完成：PSNR={res['metrics']['psnr']:.2f} dB，"
+                    f"SSIM={res['metrics']['ssim']:.4f}，平均单图 {res['latencyMs']} ms，已更新排行榜"
+                ),
                 set_hardware=False,
             ),
         )
@@ -1289,7 +1326,7 @@ def trigger_real_eval(req: EvalRequest):
     run_pf = trigger_eval_pf(req.algorithmId, req.algoVersion, req.benchmarkId, req.submittedBy)  # 功率预测标准
     if run_pf is not None:
         return run_pf
-    if req.algorithmId in DEHAZE_ALGOS and req.benchmarkId == "dehaze-bench":
+    if req.algorithmId in DEHAZE_ALGOS and req.benchmarkId == DEHAZE_BENCH_ID:
         with _STATE_LOCK:
             dst = load_dehaze_state()
             if not dst:
@@ -1299,7 +1336,7 @@ def trigger_real_eval(req: EvalRequest):
             if not vrec:
                 raise HTTPException(status_code=404, detail="版本不存在")
             spec = DEHAZE_ALGOS[req.algorithmId]
-            eval_id = f"ev-dehaze-{1001 + len(dst['evals'])}"
+            eval_id = _next_eval_id(EVAL_ID_PREFIX_DEHAZE, dst["evals"])
             first_log = (
                 f"[scheduler] 真实去雾评测任务 {eval_id} 已入队，"
                 f"目标 {req.algorithmId} {req.algoVersion}（{spec.title}）"
@@ -1319,13 +1356,13 @@ def trigger_real_eval(req: EvalRequest):
         threading.Thread(target=_run_dehaze_eval_bg, args=(eval_id, req.algorithmId), daemon=True).start()
         return run
 
-    if req.algorithmId in ("Admin/cat-dog-classifier", "Admin/random") and req.benchmarkId == "cat-dog-cls-bench":
+    if req.algorithmId in (CAT_DOG_ALGO_ID, RANDOM_ALGO_ID) and req.benchmarkId == CAT_DOG_BENCH_ID:
         with _STATE_LOCK:
             st = load_state()
-            if req.algorithmId == "Admin/random":
+            if req.algorithmId == RANDOM_ALGO_ID:
                 vrec = {
-                    "imageDigest": "sha256:random0000000000000000000000000000000000000000000000000000000001",
-                    "weightsHash": "sha256:none000000000000000000000000000000000000000000000000000000000000",
+                    "imageDigest": RANDOM_IMAGE_DIGEST,
+                    "weightsHash": RANDOM_WEIGHTS_HASH,
                 }
                 params = {"mode": "uniform_random"}
                 hw = "CPU · Python random"
@@ -1338,7 +1375,7 @@ def trigger_real_eval(req: EvalRequest):
                 params = {"input_size": VERSION_SPECS[req.algoVersion].input_size, "batch_size": 64, "fp16": True}
                 hw = hardware_label()
 
-            eval_id = f"ev-real-{1001 + len(st['evals'])}"
+            eval_id = _next_eval_id(EVAL_ID_PREFIX_CAT_DOG, st["evals"])
             run = _new_queued_eval_run(
                 eval_id=eval_id,
                 req=req,
@@ -1360,9 +1397,9 @@ def trigger_real_eval(req: EvalRequest):
 
 
 def _find_any_benchmark(bench_id: str) -> dict | None:
-    if bench_id == "cat-dog-cls-bench":
+    if bench_id == CAT_DOG_BENCH_ID:
         return build_real_benchmark(load_dataset_meta())
-    if bench_id == "dehaze-bench":
+    if bench_id == DEHAZE_BENCH_ID:
         dm = load_dehaze_meta()
         return build_dehaze_benchmark(dm) if dm else None
     with _CUSTOM_LOCK:
@@ -1371,14 +1408,17 @@ def _find_any_benchmark(bench_id: str) -> dict | None:
 
 
 def _find_any_algo_version(algo_id: str, version: str) -> tuple[dict | None, dict | None]:
-    if algo_id == "Admin/cat-dog-classifier":
+    if algo_id == CAT_DOG_ALGO_ID:
         st = load_state()
-        return {"id": algo_id, "task": "image-classification"}, next((v for v in st["versions"] if v["version"] == version), None)
-    if algo_id == "Admin/random":
+        return (
+            {"id": algo_id, "task": "image-classification"},
+            next((v for v in st["versions"] if v["version"] == version), None),
+        )
+    if algo_id == RANDOM_ALGO_ID:
         return {"id": algo_id, "task": "custom"}, {
             "version": version,
-            "imageDigest": "sha256:random0000000000000000000000000000000000000000000000000000000001",
-            "weightsHash": "sha256:none000000000000000000000000000000000000000000000000000000000000",
+            "imageDigest": RANDOM_IMAGE_DIGEST,
+            "weightsHash": RANDOM_WEIGHTS_HASH,
         }
     if algo_id in DEHAZE_ALGOS:
         dst = load_dehaze_state()
@@ -1411,7 +1451,10 @@ def _run_unified_eval_bg(eval_id: str, algorithm_id: str, version: str, bench: d
             # 更新自定义算法 evalCount
             ca = next((a for a in cst["algorithms"] if a["id"] == algorithm_id), None)
             if ca:
-                ca["evalCount"] = len([e for e in cst["evals"] if e["algorithmId"] == algorithm_id and e["status"] == "succeeded"])
+                ca["evalCount"] = len([
+                    e for e in cst["evals"]
+                    if e["algorithmId"] == algorithm_id and e["status"] == EVAL_STATUS_SUCCEEDED
+                ])
 
         _update_eval_run(_UNIFIED_EVAL_STORE, eval_id, _finish)
     except Exception as exc:
@@ -1428,7 +1471,7 @@ def _trigger_unified_eval(req: EvalRequest) -> dict:
 
     with _CUSTOM_LOCK:
         cst = load_custom_state()
-        eval_id = f"ev-custom-{1001 + len(cst['evals'])}"
+        eval_id = _next_eval_id(EVAL_ID_PREFIX_CUSTOM, cst["evals"])
         first_log = (
             f"[scheduler] 标准化真实评测任务 {eval_id} 已入队："
             f"{req.algorithmId} {req.algoVersion} × {req.benchmarkId}"
