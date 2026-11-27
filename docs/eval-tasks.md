@@ -92,11 +92,11 @@ flowchart TD
 | --- | --- | --- | --- | --- | --- | --- |
 | **SF**（故障检测） | `algorithmId in server_fault_api.ALGOS` 且 `benchmarkId in _benchmarks()`（单边命中报 400） | `backend/state/server_fault_evals.json` | 读写用 `server_fault_api._LOCK`；评测期用 `eval_lock.EVAL_LOCK` | `ev-sf-` | `trigger_eval_sf` → `server_fault_api._run_eval` | `"v1.0.0"` |
 | **PF**（功率预测） | `algorithmId in power_forecast_api.ALGOS`、`benchmarkId in _benchmarks()` 且 `algoVersion == "v1.0.0"` | `backend/state/power_forecast_evals.json` | 读写用 `power_forecast_api._LOCK`；评测期用 `eval_lock.EVAL_LOCK` | `ev-pf-` | `trigger_eval_pf` → `power_forecast_api._run_eval` | `"v2.0.0"` |
-| **Dehaze**（图像去雾） | `algorithmId in DEHAZE_ALGOS` 且 `benchmarkId == "dehaze-bench"` | `backend/state/dehaze_state.json`（`evals` 字段） | `server._STATE_LOCK`（`_DEHAZE_EVAL_STORE`） | `ev-dehaze-` | `trigger_real_eval` → `_run_dehaze_eval_bg` | `"v1.0.0"` |
-| **Cat-Dog**（猫狗/随机） | `algorithmId in ("Admin/cat-dog-classifier", "Admin/random")` 且 `benchmarkId == "cat-dog-cls-bench"` | `backend/state/real_state.json`（`evals` 字段） | `server._STATE_LOCK`（`_CAT_DOG_EVAL_STORE`） | `ev-real-` | `trigger_real_eval` → `_run_eval_bg` | `"v1.2.0"` |
-| **Unified**（统一兜底） | 上述均未命中，且 `_find_any_benchmark` 与 `_find_any_algo_version` 均命中 | `backend/state/custom_state.json`（`evals` 字段） | `custom_registry._CUSTOM_LOCK`（`_UNIFIED_EVAL_STORE`） | `ev-custom-` | `_trigger_unified_eval` → `_run_unified_eval_bg` | `bench.get("evaluatorVersion", "v1.0.0")` |
+| **Dehaze**（图像去雾） | `algorithmId in DEHAZE_ALGOS` 且 `benchmarkId == "dehaze-bench"` | `backend/state/dehaze_state.json`（`evals` 字段） | 读写用 `server._STATE_LOCK`（`_DEHAZE_EVAL_STORE`）；评测期用 `EVAL_LOCK` | `ev-dehaze-` | `trigger_real_eval` → `_run_dehaze_eval_bg` | `"v1.0.0"` |
+| **Cat-Dog**（猫狗/随机） | `algorithmId in ("Admin/cat-dog-classifier", "Admin/random")` 且 `benchmarkId == "cat-dog-cls-bench"` | `backend/state/real_state.json`（`evals` 字段） | 读写用 `server._STATE_LOCK`（`_CAT_DOG_EVAL_STORE`）；评测期用 `EVAL_LOCK` | `ev-real-` | `trigger_real_eval` → `_run_eval_bg` | `"v1.2.0"` |
+| **Unified**（统一兜底） | 上述均未命中，且 `_find_any_benchmark` 与 `_find_any_algo_version` 均命中 | `backend/state/custom_state.json`（`evals` 字段） | 读写用 `custom_registry._CUSTOM_LOCK`（`_UNIFIED_EVAL_STORE`）；评测期用 `EVAL_LOCK` | `ev-custom-` | `_trigger_unified_eval` → `_run_unified_eval_bg` | `bench.get("evaluatorVersion", "v1.0.0")` |
 
-> `backend/eval_lock.py` 中的 `EVAL_LOCK` 目前仅由 SF 与 PF 通道在调用 `evaluate` 期间持有，用于保证标准评测间的耗时与显存峰值测量互不干扰。
+> `backend/eval_lock.py` 中的 `EVAL_LOCK` 由全部五条通道在执行评测期间持有：同一时间只跑一个评测，保证耗时与显存峰值测量互不干扰。等锁期间记录保持 `queued`，拿到锁后才置为 `running`。
 
 ---
 
@@ -155,4 +155,4 @@ cd backend; uv run pytest
 
 - ~~`server.py` 导入即启动 SF/PF 矩阵评测线程~~：已改为在 FastAPI `lifespan` 中启动（`_lifespan`），仅 `import server` 不再启动后台线程；`conftest.py` 中的屏蔽保留作兜底。
 - **评测核心逻辑仍耦合在约 1800 行的 `backend/server.py` 中**：`EvalRequest`、`_EvalStateStore`、`_update_eval_run`、`_new_queued_eval_run`、`_mark_eval_*`、三个 `_run_*_bg` 以及 `trigger_real_eval` / `_trigger_unified_eval` / `list_real_evals` / `get_real_eval` 等评测逻辑尚未像 `server_fault_api.py` 和 `power_forecast_api.py` 那样拆分为独立模块。
-- **后端缺少统一互斥与任务取消能力**：`cat-dog` / `dehaze` / `unified` 通道目前未使用 `eval_lock.EVAL_LOCK`，并发触发时未与 SF/PF 评测执行期互斥；前端 `cancelEval` 仅修改本地 `db.evals` 状态，后端无对应的取消接口，已入队或运行中的真实后台线程不会被中止。
+- **后端没有任务取消能力**：前端 `cancelEval` 只修改本地 `db.evals`，后端无取消接口；因此真实后端的评测记录不显示“取消”按钮，仅前端模拟记录可取消。

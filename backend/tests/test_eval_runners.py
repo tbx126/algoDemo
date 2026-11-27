@@ -692,3 +692,50 @@ def test_run_unified_eval_bg_评测记录不存在时不报错(monkeypatch, isol
     server._run_unified_eval_bg("ev-u-missing", "User/custom-net", "v1.0.0", {"id": "bench-custom-1"}, {})
 
     assert stores["custom"]["evals"] == [existing]
+
+
+# ==================== EVAL_LOCK：所有通道的评测串行执行 ====================
+
+
+@pytest.mark.parametrize("channel", ["cat-dog", "dehaze", "unified"])
+def test_其他评测持有EVAL_LOCK时排队保持queued_释放后才执行(monkeypatch, isolated_env, channel):
+    """EVAL_LOCK 被占用时后台执行函数阻塞等待：记录保持 queued、评测函数未被调用；释放后正常完成"""
+    import threading
+
+    stores = isolated_env["stores"]
+    called = threading.Event()
+    res = {
+        "metrics": {"top1": 90.0, "psnr": 20.0, "ssim": 0.8},
+        "durationSec": 1.0, "peakGpuMemGB": 0.1, "latencyMs": 2.0, "hardware": FIXED_HW,
+        "perClass": [], "errorSamples": [], "correctSamples": 9, "totalSamples": 10,
+    }
+
+    def fake_eval(*_args, **_kwargs):
+        called.set()
+        return res
+
+    if channel == "cat-dog":
+        key, target = "state", lambda: server._run_eval_bg("ev-lock", "Admin/cat-dog-classifier", "v1.0.0")
+        monkeypatch.setattr(server, "evaluate_version_on_test", fake_eval)
+    elif channel == "dehaze":
+        algo_id = next(iter(server.DEHAZE_ALGOS))
+        key, target = "dehaze", lambda: server._run_dehaze_eval_bg("ev-lock", algo_id)
+        monkeypatch.setattr(server, "evaluate_dehaze_on_test", fake_eval)
+    else:
+        key, target = "custom", lambda: server._run_unified_eval_bg("ev-lock", "Org/algo", "v1.0.0", {"id": "b"}, {})
+        monkeypatch.setattr(server, "run_unified_evaluation", fake_eval)
+    stores[key]["evals"] = [_make_eval_record("ev-lock", "a", "v1.0.0", "b")]
+
+    server.EVAL_LOCK.acquire()
+    try:
+        worker = threading.Thread(target=target, daemon=True)
+        worker.start()
+        worker.join(timeout=0.3)
+        assert worker.is_alive()
+        assert not called.is_set()
+        assert stores[key]["evals"][0]["status"] == "queued"
+    finally:
+        server.EVAL_LOCK.release()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert stores[key]["evals"][0]["status"] == "succeeded"

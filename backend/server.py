@@ -65,6 +65,7 @@ from custom_registry import (
     validate_algorithm_package,
     validate_dataset_zip,
 )
+from eval_lock import EVAL_LOCK
 from studio_engine import (
     generate_pipeline_predictor_code,
     publish_studio_pipeline,
@@ -1273,13 +1274,13 @@ def _run_eval_bg(eval_id: str, algorithm_id: str, version: str):
     try:
         hw = "CPU · Python random" if algorithm_id == RANDOM_ALGO_ID else hardware_label()
         start_log = f"[scheduler] 开始在 {hw} 上执行真实评测"
-        _update_eval_run(_CAT_DOG_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_running(run, start_log))
-
-        res = (
-            evaluate_random_on_test(on_progress=on_progress)
-            if algorithm_id == RANDOM_ALGO_ID
-            else evaluate_version_on_test(version, on_progress=on_progress)
-        )
+        with EVAL_LOCK:  # 与所有通道的评测串行执行；排队期间记录保持 queued
+            _update_eval_run(_CAT_DOG_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_running(run, start_log))
+            res = (
+                evaluate_random_on_test(on_progress=on_progress)
+                if algorithm_id == RANDOM_ALGO_ID
+                else evaluate_version_on_test(version, on_progress=on_progress)
+            )
 
         _update_eval_run(
             _CAT_DOG_EVAL_STORE,
@@ -1306,9 +1307,9 @@ def _run_dehaze_eval_bg(eval_id: str, algo_id: str):
         spec = DEHAZE_ALGOS[algo_id]
         hw = "CPU (NumPy + Pillow)" if spec.arch == "dcp" else hardware_label()
         start_log = f"[scheduler] 开始在 {hw} 上执行真实去雾评测（{spec.title}）"
-        _update_eval_run(_DEHAZE_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_running(run, start_log))
-
-        res = evaluate_dehaze_on_test(algo_id, on_progress=on_progress)
+        with EVAL_LOCK:  # 与所有通道的评测串行执行；排队期间记录保持 queued
+            _update_eval_run(_DEHAZE_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_running(run, start_log))
+            res = evaluate_dehaze_on_test(algo_id, on_progress=on_progress)
 
         _update_eval_run(
             _DEHAZE_EVAL_STORE,
@@ -1447,9 +1448,9 @@ def _run_unified_eval_bg(eval_id: str, algorithm_id: str, version: str, bench: d
 
     try:
         start_log = f"[scheduler] 开始在 {hardware_label()} 上执行标准化真实评测"
-        _update_eval_run(_UNIFIED_EVAL_STORE, eval_id, lambda run, _cst: _mark_eval_running(run, start_log))
-
-        res = run_unified_evaluation(algorithm_id, version, bench, params, on_progress=on_progress)
+        with EVAL_LOCK:  # 与所有通道的评测串行执行；排队期间记录保持 queued
+            _update_eval_run(_UNIFIED_EVAL_STORE, eval_id, lambda run, _cst: _mark_eval_running(run, start_log))
+            res = run_unified_evaluation(algorithm_id, version, bench, params, on_progress=on_progress)
 
         def _finish(run: dict, cst: dict) -> None:
             _mark_eval_succeeded(
