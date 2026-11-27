@@ -204,7 +204,7 @@ Metric("top_k_acc", "Top-{k} 准确率", True, "%", 1, primary_ok=True,
 | 阶段 | 内容 | 用户可见变化 |
 | --- | --- | --- |
 | S1 ✅ | `backend/standards/` 包：`base.py`（Metric/Panel/Param/EvalResult，Metric 支持参数）+ 注册表；把 `server_fault_std`、`power_forecast_std` 的 `METRICS` 和图像任务内置指标迁成声明（计算逻辑不动，现有 key 通过别名兼容）；`GET /real-api/standards` | 无 |
-| S2 | 统一结果校验（缺失、NaN/Inf、未声明键），接入 5 条评测通道 | 含 NaN 的算法评测会失败并说明原因 |
+| S2 ✅ | 统一结果校验（缺失、NaN/Inf、未声明键），接入 5 条评测通道 | 含 NaN 的算法评测会失败并说明原因 |
 | S3 | `BenchmarkConfig` 数据模型；现有基准按当前 `metrics` 自动生成配置；创建基准时后端校验 | 无 |
 | S4 | 前端基准表单改为勾选式；删除前端重复的指标定义 | 新建基准不再手填指标 |
 | S5 | 通用面板组件；`vizServerFault`/`vizPowerForecast` 改为 `panels`（保留旧字段兼容一版）；面板勾选生效 | 基准可选择展示哪些图表 |
@@ -217,3 +217,4 @@ Metric("top_k_acc", "Top-{k} 准确率", True, "%", 1, primary_ok=True,
   1. 目标检测的 `map50` 实为 IoU@0.5 下的 F1，`map` 是 F1 × 0.88 的占位数，都没有计算真正的 mAP；
   2. 统一评测通道的 `peakGpuMemGB` / `peak_mem_gb` 固定写 0.25 GB，并未测量。
 - **H6、H7 已修复（2026-11-27）**：检测指标改由 `standards/detection_metrics.py` 计算——按置信度排序贪心匹配、按类别全点插值求 AP，`map50` = mAP@0.5，`map` = mAP@[.5:.95]（COCO 口径），precision / recall 为 IoU 0.5 下全部预测框的统计；统一评测通道的显存峰值改用 `torch.cuda.max_memory_allocated` 实测，无 GPU 或 CPU 推理时不记录（详情页显示「—」）。修复时现有状态中没有检测评测记录、也没有写入 0.25 的记录，因此无需重跑。同时更正 S1 声明中检测框格式：`[x, y, w, h]` 归一化，而不是 `[x_min, y_min, x_max, y_max]`。
+- **S2（2026-11-27 完成）**：`standards/validation.py` 的 `validate_metrics`，接入全部 5 条通道（`evals/runners.py` 三个执行函数、`server_fault_api._run_eval`、`power_forecast_api._run_eval`），在写回成功结果之前执行：缺少标准要求的指标、或任何指标为 NaN/Inf/非数值 → 评测判为 failed，错误信息写明指标名；依赖可选输出的指标允许缺失或为 None；未声明的 key 丢弃并在完成日志前写一条 `[warn]`；自定义评测器（S6 前）只检查数值有限。上线前用现有全部 20 条成功记录做了演练：全部通过、无丢弃，现有成绩不受影响。BACKLOG B6（算法输出含 NaN 导致指标虚高）由此在平台层兜底。

@@ -124,8 +124,12 @@ def _mark_eval_succeeded(
     done_log: str,
     set_hardware: bool = True,
     touch_updated_at: bool = False,
+    extra_logs: list[str] | tuple[str, ...] = (),
 ) -> None:
-    """写入评测成功结果，并将同算法版本与基准的旧记录 isLatestValid 置为 False。"""
+    """写入评测成功结果，并将同算法版本与基准的旧记录 isLatestValid 置为 False。
+
+    extra_logs（如结果校验的警告）写在完成日志之前。
+    """
     # 同一算法版本×Benchmark 只有最新有效结果上榜
     for other in state["evals"]:
         if (
@@ -147,6 +151,7 @@ def _mark_eval_succeeded(
     run["isLatestValid"] = True
     run["perClass"] = res["perClass"]
     run["errorSamples"] = res["errorSamples"]
+    run["logs"].extend(extra_logs)
     run["logs"].append(done_log)
     if touch_updated_at:
         state["updatedAt"] = app_state.iso_now()

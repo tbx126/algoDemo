@@ -33,6 +33,7 @@ import power_lgbm_direct
 import power_lgbm_hybrid
 import power_registry
 from eval_lock import EVAL_LOCK
+from standards.validation import validate_metrics
 
 ROOT = Path(__file__).resolve().parent
 DATA_ROOT = ROOT / "data"
@@ -230,7 +231,7 @@ def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
                 torch.cuda.reset_peak_memory_stats()
             res = pstd.evaluate(mod.predict_batch, d, history=state.get("history"), say=lambda p, m: _update(eval_id, progress=p, log=m))
             peak_gb = round(torch.cuda.max_memory_allocated() / 1024 ** 3, 3) if uses_gpu else None
-        m = res["metrics"]
+        m, warnings = validate_metrics(pstd.TASK, res["metrics"])  # 缺失 / NaN 等不合格时抛异常，评测判为 failed
         with _LOCK:
             evals = _load_evals()
             for r in evals:
@@ -252,6 +253,7 @@ def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
                         "vizPowerForecast": {**res["vizPowerForecast"], "bestEpoch": state.get("best_epoch")},
                     })
                     base = res["vizPowerForecast"]["baselines"]
+                    r["logs"].extend(warnings)
                     r["logs"].append("[done] 真实评测完成：" + "，".join(f"{x['label']}={m[x['key']]}{x['unit']}" for x in pstd.METRICS if x["key"] in m))
                     r["logs"].append("[done] 参照基线：" + "，".join(f"{b['name']} 准确率 {b['accuracy']}%" for b in base))
             _save_evals(evals)

@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse
 
 import server_fault_tcn
 from eval_lock import EVAL_LOCK
+from standards.validation import validate_metrics
 import server_fault_std as std
 
 ROOT = Path(__file__).resolve().parent
@@ -222,7 +223,7 @@ def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
                 torch.cuda.reset_peak_memory_stats()
             res = std.evaluate(mod.predict_batch, d, history=state.get("history"), say=lambda p, m: _update(eval_id, progress=p, log=m))
             peak_gb = round(torch.cuda.max_memory_allocated() / 1024 ** 3, 3) if uses_gpu else None
-        m = res["metrics"]
+        m, warnings = validate_metrics(std.TASK, res["metrics"])  # 缺失 / NaN 等不合格时抛异常，评测判为 failed
         with _LOCK:
             evals = _load_evals()
             for r in evals:
@@ -243,6 +244,7 @@ def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
                         "isLatestValid": True,
                         "vizServerFault": {**res["vizServerFault"], "bestEpoch": state.get("best_epoch")},
                     })
+                    r["logs"].extend(warnings)
                     r["logs"].append("[done] 真实评测完成：" + "，".join(f"{x['label']}={m[x['key']]}{'' if x['unit'] == '分钟' else '%'}" for x in std.METRICS if x["key"] in m))
             _save_evals(evals)
     except Exception as exc:  # noqa: BLE001

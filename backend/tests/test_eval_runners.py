@@ -89,7 +89,7 @@ def test_run_eval_bg_成功更新状态指标日志与最新有效标记(monkeyp
 
     observed = {}
     fake_res = {
-        "metrics": {"top1": 96.5, "f1": 96.4},
+        "metrics": {"top1": 96.5, "f1": 96.4, "precision": 96.3, "recall": 96.2},
         "durationSec": 12.3,
         "peakGpuMemGB": 1.8,
         "latencyMs": 2.4,
@@ -159,7 +159,7 @@ def test_run_eval_bg_随机基线调用随机评测并记录CPU硬件标签(monk
         called["random"] = True
         on_progress(50, "进度消息")
         return {
-            "metrics": {"top1": 50.1},
+            "metrics": {"top1": 50.1, "f1": 50.1, "precision": 50.1, "recall": 50.1},
             "durationSec": 1.2,
             "peakGpuMemGB": 0.0,
             "latencyMs": 0.3,
@@ -232,7 +232,7 @@ def test_run_eval_bg_on_progress传None消息仅更新进度不追加日志(monk
         observed["progress_after_callback"] = cur_after["progress"]
         observed["logs_after_callback"] = list(cur_after["logs"])
         return {
-            "metrics": {"top1": 90.0},
+            "metrics": {"top1": 90.0, "f1": 90.0, "precision": 90.0, "recall": 90.0},
             "durationSec": 1.0,
             "peakGpuMemGB": 1.0,
             "latencyMs": 1.0,
@@ -265,7 +265,7 @@ def test_run_eval_bg_评测记录不存在时不报错(monkeypatch, isolated_env
     def fake_eval_version(version, on_progress=None):
         on_progress(50, "进度消息")
         return {
-            "metrics": {"top1": 90.0},
+            "metrics": {"top1": 90.0, "f1": 90.0, "precision": 90.0, "recall": 90.0},
             "durationSec": 1.0,
             "peakGpuMemGB": 1.0,
             "latencyMs": 1.0,
@@ -542,7 +542,7 @@ def test_run_unified_eval_bg_成功更新状态指标日志最新有效标记与
 
     observed = {}
     fake_res = {
-        "metrics": {"accuracy": 91.2},
+        "metrics": {"top1": 91.2, "f1": 91.2, "precision": 91.2, "recall": 91.2},
         "durationSec": 4.2,
         "peakGpuMemGB": 1.2,
         "latencyMs": 3.5,
@@ -650,7 +650,7 @@ def test_run_unified_eval_bg_on_progress传None消息仅更新进度不追加日
         observed["progress_after_callback"] = cur_after["progress"]
         observed["logs_after_callback"] = list(cur_after["logs"])
         return {
-            "metrics": {"accuracy": 80.0},
+            "metrics": {"top1": 80.0, "f1": 80.0, "precision": 80.0, "recall": 80.0},
             "durationSec": 1.0,
             "peakGpuMemGB": 0.5,
             "latencyMs": 2.0,
@@ -682,7 +682,7 @@ def test_run_unified_eval_bg_评测记录不存在时不报错(monkeypatch, isol
     def fake_unified_eval(algo_id, ver, bench, params, on_progress=None):
         on_progress(50, "进度消息")
         return {
-            "metrics": {"accuracy": 80.0},
+            "metrics": {"top1": 80.0, "f1": 80.0, "precision": 80.0, "recall": 80.0},
             "durationSec": 1.0,
             "peakGpuMemGB": 0.5,
             "latencyMs": 2.0,
@@ -710,7 +710,7 @@ def test_其他评测持有EVAL_LOCK时排队保持queued_释放后才执行(mon
     stores = isolated_env["stores"]
     called = threading.Event()
     res = {
-        "metrics": {"top1": 90.0, "psnr": 20.0, "ssim": 0.8},
+        "metrics": {"top1": 90.0, "f1": 90.0, "precision": 90.0, "recall": 90.0, "psnr": 20.0, "ssim": 0.8},
         "durationSec": 1.0, "peakGpuMemGB": 0.1, "latencyMs": 2.0, "hardware": FIXED_HW,
         "perClass": [], "errorSamples": [], "correctSamples": 9, "totalSamples": 10,
     }
