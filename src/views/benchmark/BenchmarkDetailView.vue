@@ -2,13 +2,13 @@
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowDown, ArrowUp, Cpu, Database, FlaskConical, Lock, Pencil, Save, Scale, Trophy, X, Table2, ChartScatter } from 'lucide-vue-next'
-import { ApiError, getBenchmark, getEvaluator, getLeaderboard, listEvals, updateEvaluator } from '@/api'
+import { ApiError, getBenchmark, getEvaluator, getLeaderboard, getStandard, listEvals, updateEvaluator } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
 import { fmtDate, fmtMetric, timeAgo } from '@/utils/format'
 import { algoFullLabel, algoName, orgLabel } from '@/utils/display'
 import { isSeriesTask, latencyLabel, sampleNoun } from '@/utils/meta'
-import type { EvaluatorParamDef } from '@/types'
+import type { EvaluatorParamDef, StandardMetric } from '@/types'
 import StateView from '@/components/ui/StateView.vue'
 import EditBenchmarkModal from '@/components/admin/EditBenchmarkModal.vue'
 import TaskBadge from '@/components/ui/TaskBadge.vue'
@@ -26,6 +26,17 @@ const editOpen = ref(false)
 const { data: rows } = useAsync(() => getLeaderboard(id.value))
 const { data: runs } = useAsync(() => listEvals({ benchmarkId: id.value }))
 const { data: ev } = useAsync(async () => (b.value ? getEvaluator(b.value.evaluator).catch(() => null) : null), [b])
+const { data: std, loading: stdLoading } = useAsync(async () => (b.value ? getStandard(b.value.task) : null), [b])
+
+const stdMetricMap = computed(() => {
+  const map = new Map<string, StandardMetric>()
+  if (!std.value) return map
+  for (const m of [...(std.value.platformMetrics ?? []), ...(std.value.metrics ?? [])]) {
+    map.set(m.key, m)
+    for (const alias of Object.keys(m.aliases ?? {})) map.set(alias, m)
+  }
+  return map
+})
 
 const evConfig = ref<EvaluatorParamDef[]>([])
 const savingCfg = ref(false)
@@ -264,22 +275,122 @@ const scatterPts = computed(() =>
 
         <!-- 规则 -->
         <div v-else class="space-y-6">
-          <div class="grid gap-6 lg:grid-cols-2">
-            <div class="card p-5">
-              <h2 class="section-title mb-3">指标配置</h2>
-              <table class="table-base">
-                <thead><tr><th>指标</th><th>键</th><th>方向</th><th>角色</th></tr></thead>
-                <tbody>
-                  <tr v-for="m in b.metrics" :key="m.key">
-                    <td>{{ m.label }} <span v-if="m.unit" class="text-gray-400">({{ m.unit }})</span></td>
-                    <td class="mono">{{ m.key }}</td>
-                    <td>{{ m.higherIsBetter ? '越高越好' : '越低越好' }}</td>
-                    <td><span v-if="m.primary" class="chip border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">主指标</span><span v-else class="text-gray-400">辅助</span></td>
-                  </tr>
-                </tbody>
-              </table>
+          <!-- 评测标准 -->
+          <div class="card min-w-0 space-y-4 p-5 text-sm">
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 class="section-title">评测标准</h2>
+              <template v-if="std">
+                <span class="font-medium text-gray-800 dark:text-gray-200">{{ std.title }}</span>
+                <span class="chip mono">v{{ std.version.replace(/^v/, '') }}</span>
+              </template>
             </div>
-            <div class="card space-y-3 p-5 text-sm">
+
+            <template v-if="std">
+              <p class="text-gray-600 dark:text-gray-400">{{ std.summary }}</p>
+
+              <div class="grid gap-5 border-t border-gray-100 pt-4 md:grid-cols-2 dark:border-gray-800">
+                <!-- 算法需要提供 -->
+                <div class="min-w-0 space-y-2.5">
+                  <h3 class="text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">算法需要提供</h3>
+                  <div>
+                    <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">入口签名</div>
+                    <code class="mono block max-w-full rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs wrap-break-word whitespace-pre-wrap text-gray-800 dark:bg-gray-800 dark:text-gray-200">{{ std.interface.entry }}</code>
+                  </div>
+                  <div v-if="std.interface.channels?.length">
+                    <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">输入通道（{{ std.interface.channels.length }} 维）</div>
+                    <div class="flex flex-wrap gap-1">
+                      <code v-for="ch in std.interface.channels" :key="ch" class="chip mono">{{ ch }}</code>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">输出字段</div>
+                    <ul class="space-y-1.5">
+                      <li v-for="(out, name) in std.interface.outputs" :key="name" class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+                        <code class="mono font-medium text-gray-900 dark:text-white">{{ name }}</code>
+                        <span v-if="out.shape" class="mono text-gray-500 dark:text-gray-400">{{ out.shape }}</span>
+                        <span
+                          class="chip py-0 text-[11px]"
+                          :class="out.required ? 'border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-900/30 dark:text-rose-300' : ''"
+                        >{{ out.required ? '必需' : '可选' }}</span>
+                        <span class="text-gray-600 dark:text-gray-400">{{ out.desc }}</span>
+                      </li>
+                    </ul>
+                  </div>
+                  <div>
+                    <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">算法包文件清单</div>
+                    <div class="flex flex-wrap gap-1.5 text-xs">
+                      <span class="chip"><code class="mono">algo.yaml</code></span>
+                      <span class="chip">
+                        <template v-if="std.interface.style === 'per_sample'"><code class="mono">predictor.py</code>（实现入口）</template>
+                        <template v-else>入口文件（实现 <code class="mono">predict_batch</code>）</template>
+                      </span>
+                      <span class="chip"><code class="mono">weights/</code>（可选）</span>
+                    </div>
+                  </div>
+                  <div
+                    v-if="!std.self_service && std.notes?.length"
+                    class="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-300"
+                  >
+                    <p v-for="(note, i) in std.notes" :key="i">{{ note }}</p>
+                  </div>
+                </div>
+
+                <!-- 数据集格式 -->
+                <div class="min-w-0 space-y-2.5">
+                  <h3 class="text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">数据集格式</h3>
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <span class="text-gray-500 dark:text-gray-400">数据目录</span>
+                    <code class="chip mono">{{ std.dataset.data_dir }}/</code>
+                  </div>
+                  <div>
+                    <div class="mb-1 text-xs text-gray-500 dark:text-gray-400"><code class="mono">labels.csv</code> 必需列</div>
+                    <div class="flex flex-wrap gap-1">
+                      <code v-for="col in std.dataset.label_columns" :key="col" class="chip mono">{{ col }}</code>
+                    </div>
+                  </div>
+                  <div v-if="std.dataset.meta_required?.length">
+                    <div class="mb-1 text-xs text-gray-500 dark:text-gray-400"><code class="mono">meta.json</code> 必需字段</div>
+                    <div class="flex flex-wrap gap-1">
+                      <code v-for="field in std.dataset.meta_required" :key="field" class="chip mono">{{ field }}</code>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <p v-else-if="stdLoading" class="text-gray-400 dark:text-gray-500">正在加载评测标准…</p>
+            <p v-else class="text-gray-500 dark:text-gray-400">该任务类型尚未定义评测标准，当前基准为前端模拟。</p>
+          </div>
+
+          <div class="grid gap-6 lg:grid-cols-2">
+            <div class="card min-w-0 p-5">
+              <h2 class="section-title mb-3">指标配置</h2>
+              <div class="scroll-thin overflow-x-auto">
+                <table class="table-base">
+                  <thead><tr><th>指标</th><th>键</th><th>方向</th><th>角色</th><th>口径说明</th></tr></thead>
+                  <tbody>
+                    <tr v-for="m in b.metrics" :key="m.key">
+                      <td class="whitespace-nowrap">{{ m.label }} <span v-if="m.unit" class="text-gray-400">({{ m.unit }})</span></td>
+                      <td class="mono whitespace-nowrap">{{ m.key }}</td>
+                      <td class="whitespace-nowrap">{{ m.higherIsBetter ? '越高越好' : '越低越好' }}</td>
+                      <td class="whitespace-nowrap"><span v-if="m.primary" class="chip border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">主指标</span><span v-else class="text-gray-400">辅助</span></td>
+                      <td class="min-w-[160px] text-xs text-gray-600 dark:text-gray-400">
+                        <template v-if="stdMetricMap.get(m.key)?.desc || stdMetricMap.get(m.key)?.known_issue">
+                          <span v-if="stdMetricMap.get(m.key)?.desc">{{ stdMetricMap.get(m.key)!.desc }}</span>
+                          <p
+                            v-if="stdMetricMap.get(m.key)?.known_issue"
+                            class="mt-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300"
+                          >
+                            已知问题：{{ stdMetricMap.get(m.key)!.known_issue }}
+                          </p>
+                        </template>
+                        <span v-else class="text-gray-400">—</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div class="card min-w-0 space-y-3 p-5 text-sm">
               <h2 class="section-title">评测流程</h2>
               <ol v-if="isSeriesTask(b.task)" class="list-inside list-decimal space-y-1.5 text-gray-600 dark:text-gray-400">
                 <li>评测器读取 <code class="mono">{{ b.datasetId }}@{{ b.datasetVersion }}</code> 测试集 <code class="mono">series/</code> 下的全部时序窗口（labels.csv 真值留在评测器内）。</li>

@@ -290,6 +290,55 @@ export interface MetricDef {
   primary?: boolean
 }
 
+export interface StandardMetricParam {
+  key: string
+  label: string
+  default: unknown
+  choices: unknown[]
+  desc: string
+}
+
+export interface StandardMetric {
+  key: string
+  label: string
+  higher_is_better: boolean
+  unit: string
+  digits: number
+  desc: string
+  primary_ok: boolean
+  requires_output: string | null
+  params: StandardMetricParam[]
+  aliases: Record<string, Record<string, unknown>>
+  known_issue: string
+}
+
+export interface StandardOutputField {
+  shape?: string
+  required: boolean
+  desc: string
+}
+
+export interface EvalStandard {
+  title: string
+  version: string
+  summary: string
+  self_service: boolean
+  notes: string[]
+  interface: {
+    style: 'batch' | 'per_sample'
+    entry: string
+    channels?: string[]
+    outputs: Record<string, StandardOutputField>
+  }
+  dataset: {
+    data_dir: 'series' | 'images'
+    label_columns: string[]
+    meta_required?: string[]
+  }
+  metrics: StandardMetric[]
+  platformMetrics: StandardMetric[]
+}
+
 export interface EvaluatorParamDef {
   key: string
   label: string

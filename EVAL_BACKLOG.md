@@ -18,7 +18,7 @@
 | 服务器故障检测 | ✅ | ✅ | ✅ | ⚠️ 有指标已知答案测试；结果无参照基线 | ✅ 含因果性检查 | ✅ | 真实 |
 | 信号处理 / 优化求解 / 自定义 | ❌ | ⚠️ 仅前端 labels 规范 | ❌ | ❌ | ❌ | ❌ | 无 |
 
-共性缺口：后端 `GET /real-api/standards` 已有接口、指标口径、数据集格式的声明，但前端没有任何页面读取它（F）。
+共性缺口：~~前端没有页面读取 `GET /real-api/standards`~~ → B1 已在评测规则页展示算法接口、文件清单、数据集格式与指标口径；剩余缺口是标准里多数指标的口径说明为空（B6）。
 
 ## 页面体验矩阵（2026-11-28 完整扫描，1440px；— 表示本轮未查）
 
@@ -42,10 +42,11 @@
 
 ## 标准设计（新一轮，按标准覆盖矩阵）
 
-- [ ] B1 | P1 | M | src/views/benchmark/BenchmarkDetailView.vue、src/api | 「评测规则」读取 `GET /real-api/standards/{task}`：展示算法需提供的文件与入口签名、数据集格式、每个指标的口径说明（F，覆盖全部真实任务） | 截图：图像与时序基准各一个
+- [x] B1 | P1 | M | src/views/benchmark/BenchmarkDetailView.vue、src/api | 「评测规则」读取 `GET /real-api/standards/{task}`：展示算法需提供的文件与入口签名、数据集格式、每个指标的口径说明（F，覆盖全部真实任务） | 截图：图像与时序基准各一个
 - [ ] B2 | P1 | S | backend/tests | 图像识别、OCR、去雾指标的已知答案测试（完美预测满分、全错为 0 / 预期值）（D） | pytest 通过
 - [ ] B3 | P2 | S | backend/server_fault_std.py | 服务器故障检测结果加入参照基线（如「全判正常」「CPU 阈值规则」），与功率预测一致（D） | 已知答案测试 + 评测详情可见
 - [ ] B4 | P2 | M | 前端说明 | 分割 / 关键点 / 信号处理 / 优化求解：在前端给出标准说明（A/B/C），并标注「未接入真实评测」（G） | 截图
+- [ ] B6 | P1 | S | backend/standards/series.py、server_fault_std.py、power_forecast_std.py、standards/image.py | 标准指标的口径说明 desc 大多为空（功率预测 8 个指标只有考核准确率有说明，图像识别精确率/召回率等为空），评测规则页「口径说明」列显示「—」。为全部标准指标补齐 desc（含公式或口径要点），时序标准在 *_std.METRICS 中补充以保持单一来源 | test_standards 增加「每个指标都有非空 desc」断言；评测规则页无「—」
 - [ ] B5 | P2 | S | 待查 | OCR 有真实数据集但评测基准列表中没有内置 OCR 基准，查清原因 | 结论记入本文件
 ## 正确性与稳定性
 

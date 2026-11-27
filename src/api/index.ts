@@ -12,6 +12,7 @@ import type {
   BusinessCategory,
   Dataset,
   EvalRun,
+  EvalStandard,
   Evaluator,
   InferenceResult,
   ListQuery,
@@ -781,6 +782,17 @@ export async function getBenchmark(id: string): Promise<Benchmark> {
   const b = db.benchmarks.find((x) => x.id === id)
   if (!b) throw new ApiError(404, '评测基准不存在')
   return clone(b)
+}
+
+// GET /real-api/standards/{task}
+export async function getStandard(task: string): Promise<EvalStandard | null> {
+  try {
+    const resp = await fetch(`/real-api/standards/${encodeURIComponent(task)}`)
+    if (!resp.ok) return null
+    return (await resp.json()) as EvalStandard
+  } catch {
+    return null
+  }
 }
 
 export async function createBenchmark(
