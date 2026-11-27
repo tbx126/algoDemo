@@ -10,3 +10,4 @@
 - 2026-11-27 13:40 | R1（续） | 通过 | 见本提交 | 用户重新登录 agy 后补做第二意见(pro)：正常路径字段/日志/时间戳完全一致；指出的边界差异（state 为 None、hardware_label 移出锁）经核实不可达（load_state 抛异常或返回完整 dict，hardware_label 无副作用不抛异常）；可读性意见记为 R1b
 - 2026-11-27 14:30 | R2 入队评测记录构造函数 _new_queued_eval_run | 通过 | 见本提交 | agy(pro) 一次通过，diff +70/-57；53 例通过、state 未改动；Claude 核对 16 个键顺序与原实现一致；agy 第二意见无行为差异（仅 hardware_label 与 iso_now 求值先后互换，二者均为纯函数）
 - 2026-11-27 14:45 | R3 评测魔法字符串改为常量 + _next_eval_id | 通过 | 见本提交 | agy 一次通过，+67/-24；53 例通过、state 未改动；评测代码范围内已无残留字面量；agy 第二意见逐条核对常量值与拆分后的 f-string 完全一致。R4（移出 server.py）判定为架构调整，转入「需人工决定」H2
+- 2026-11-27 15:00 | R5 评测任务数据流文档 docs/eval-tasks.md | 通过 | 见本提交 | agy 写 158 行（mermaid 数据流图、字段表、五通道对照表、前端分工、新增通道指引、测试隔离说明、已知问题）；Claude 抽查 6 处事实（测试隔离方式、SF/PF evaluatorVersion 与 id 前缀、getEval 前缀判断、cancelEval、EVAL_LOCK 使用范围、轮询间隔）均与代码一致；文档发现的两处真实问题记为 H3、H4
