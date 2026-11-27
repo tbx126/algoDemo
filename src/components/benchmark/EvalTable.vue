@@ -36,9 +36,21 @@ function primary(r: EvalRun) {
         <tbody>
           <tr v-for="r in runs" :key="r.id" class="hover:bg-gray-50 dark:hover:bg-gray-900">
             <td><RouterLink :to="`/evals/${r.id}`" class="mono text-brand-600 hover:underline dark:text-brand-500">{{ r.id }}</RouterLink></td>
-            <td v-if="!hideAlgo"><RouterLink :to="`/algorithms/${r.algorithmId}`" class="hover:underline">{{ algoFullLabel(r.algorithmId) }}</RouterLink></td>
+            <td v-if="!hideAlgo" class="whitespace-nowrap" :title="algoFullLabel(r.algorithmId)">
+              <RouterLink
+                :to="`/algorithms/${r.algorithmId}`"
+                class="block max-w-56 truncate whitespace-nowrap hover:underline"
+                :title="algoFullLabel(r.algorithmId)"
+              >{{ algoFullLabel(r.algorithmId) }}</RouterLink>
+            </td>
             <td class="mono">{{ r.algoVersion }}</td>
-            <td v-if="!hideBench" class="whitespace-nowrap"><RouterLink :to="`/benchmarks/${r.benchmarkId}`" class="hover:underline">{{ bench(r.benchmarkId)?.displayName }}</RouterLink></td>
+            <td v-if="!hideBench" class="whitespace-nowrap" :title="bench(r.benchmarkId)?.displayName">
+              <RouterLink
+                :to="`/benchmarks/${r.benchmarkId}`"
+                class="block max-w-56 truncate whitespace-nowrap hover:underline"
+                :title="bench(r.benchmarkId)?.displayName"
+              >{{ bench(r.benchmarkId)?.displayName }}</RouterLink>
+            </td>
             <td>
               <div class="flex items-center gap-2">
                 <StatusBadge :status="r.status" kind="eval" />
