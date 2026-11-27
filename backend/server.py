@@ -13,9 +13,11 @@ import io
 import json
 import threading
 import zipfile
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -1086,139 +1088,165 @@ class EvalRequest(BaseModel):
     submittedBy: str = "admin"
 
 
-def _run_eval_bg(eval_id: str, algorithm_id: str, version: str):
-    def on_progress(pct: int, msg: str | None):
-        with _STATE_LOCK:
-            st = load_state()
-            run = next((r for r in st["evals"] if r["id"] == eval_id), None)
-            if not run:
-                return
+@dataclass(frozen=True)
+class _EvalStateStore:
+    """一个评测通道的状态存储：用哪把锁、如何读写 state。
+
+    load/save 用 lambda 包一层，调用时才查找模块全局函数，便于测试 monkeypatch。
+    """
+
+    lock: Any
+    load: Callable[[], dict | None]
+    save: Callable[[dict], None]
+
+
+_CAT_DOG_EVAL_STORE = _EvalStateStore(
+    lock=_STATE_LOCK,
+    load=lambda: load_state(),
+    save=lambda state: save_state(state),
+)
+_DEHAZE_EVAL_STORE = _EvalStateStore(
+    lock=_STATE_LOCK,
+    load=lambda: load_dehaze_state(),
+    save=lambda state: save_dehaze_state(state),
+)
+_UNIFIED_EVAL_STORE = _EvalStateStore(
+    lock=_CUSTOM_LOCK,
+    load=lambda: load_custom_state(),
+    save=lambda state: save_custom_state(state),
+)
+
+
+def _update_eval_run(
+    store: _EvalStateStore,
+    eval_id: str,
+    mutate: Callable[[dict, dict], None],
+) -> None:
+    """加锁读取评测状态，定位目标记录并应用变更后保存；状态或记录缺失时静默返回。"""
+    with store.lock:
+        state = store.load()
+        if not state:
+            return
+        run = next((r for r in state["evals"] if r["id"] == eval_id), None)
+        if not run:
+            return
+        mutate(run, state)
+        store.save(state)
+
+
+def _make_progress_callback(store: _EvalStateStore, eval_id: str) -> Callable[[int, str | None], None]:
+    """构造进度回调函数，按通道存储安全更新评测进度与运行日志。"""
+    def on_progress(pct: int, msg: str | None) -> None:
+        def _apply(run: dict, _state: dict) -> None:
             run["progress"] = pct
             if msg:
                 run["logs"].append(msg)
-            save_state(st)
+
+        _update_eval_run(store, eval_id, _apply)
+
+    return on_progress
+
+
+def _mark_eval_running(run: dict, start_log: str) -> None:
+    """将评测记录标记为 running，写入开始时间并追加启动日志。"""
+    run["status"] = "running"
+    run["startedAt"] = iso_now()
+    run["logs"].append(start_log)
+
+
+def _mark_eval_succeeded(
+    run: dict,
+    state: dict,
+    res: dict,
+    *,
+    done_log: str,
+    set_hardware: bool = True,
+    touch_updated_at: bool = False,
+) -> None:
+    """写入评测成功结果，并将同算法版本与基准的旧记录 isLatestValid 置为 False。"""
+    # 同一算法版本×Benchmark 只有最新有效结果上榜
+    for other in state["evals"]:
+        if (
+            other["id"] != run["id"]
+            and other["algorithmId"] == run["algorithmId"]
+            and other["algoVersion"] == run["algoVersion"]
+            and other["benchmarkId"] == run["benchmarkId"]
+        ):
+            other["isLatestValid"] = False
+    run["status"] = "succeeded"
+    run["progress"] = 100
+    run["finishedAt"] = iso_now()
+    run["metrics"] = res["metrics"]
+    run["durationSec"] = res["durationSec"]
+    run["peakGpuMemGB"] = res["peakGpuMemGB"]
+    run["latencyMs"] = res["latencyMs"]
+    if set_hardware:
+        run["hardware"] = res["hardware"]
+    run["isLatestValid"] = True
+    run["perClass"] = res["perClass"]
+    run["errorSamples"] = res["errorSamples"]
+    run["logs"].append(done_log)
+    if touch_updated_at:
+        state["updatedAt"] = iso_now()
+
+
+def _mark_eval_failed(run: dict, exc: Exception) -> None:
+    """将评测记录标记为 failed，写入结束时间、错误详情与失败日志。"""
+    run["status"] = "failed"
+    run["finishedAt"] = iso_now()
+    run["error"] = str(exc)
+    run["logs"].append(f"[error] 评测失败：{exc}")
+
+
+def _run_eval_bg(eval_id: str, algorithm_id: str, version: str):
+    on_progress = _make_progress_callback(_CAT_DOG_EVAL_STORE, eval_id)
 
     try:
-        with _STATE_LOCK:
-            st = load_state()
-            run = next((r for r in st["evals"] if r["id"] == eval_id), None)
-            if run:
-                run["status"] = "running"
-                run["startedAt"] = iso_now()
-                hw = "CPU · Python random" if algorithm_id == "Admin/random" else hardware_label()
-                run["logs"].append(f"[scheduler] 开始在 {hw} 上执行真实评测")
-                save_state(st)
+        hw = "CPU · Python random" if algorithm_id == "Admin/random" else hardware_label()
+        start_log = f"[scheduler] 开始在 {hw} 上执行真实评测"
+        _update_eval_run(_CAT_DOG_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_running(run, start_log))
 
         res = evaluate_random_on_test(on_progress=on_progress) if algorithm_id == "Admin/random" else evaluate_version_on_test(version, on_progress=on_progress)
 
-        with _STATE_LOCK:
-            st = load_state()
-            run = next((r for r in st["evals"] if r["id"] == eval_id), None)
-            if run:
-                # 同一算法版本×Benchmark 只有最新有效结果上榜
-                for other in st["evals"]:
-                    if (
-                        other["id"] != eval_id
-                        and other["algorithmId"] == run["algorithmId"]
-                        and other["algoVersion"] == run["algoVersion"]
-                        and other["benchmarkId"] == run["benchmarkId"]
-                    ):
-                        other["isLatestValid"] = False
-                run["status"] = "succeeded"
-                run["progress"] = 100
-                run["finishedAt"] = iso_now()
-                run["metrics"] = res["metrics"]
-                run["durationSec"] = res["durationSec"]
-                run["peakGpuMemGB"] = res["peakGpuMemGB"]
-                run["latencyMs"] = res["latencyMs"]
-                run["hardware"] = res["hardware"]
-                run["isLatestValid"] = True
-                run["perClass"] = res["perClass"]
-                run["errorSamples"] = res["errorSamples"]
-                run["logs"].append(
-                    f"[done] 真实评测完成：{res['correctSamples']}/{res['totalSamples']} 正确，平均单图 {res['latencyMs']} ms，已更新排行榜"
-                )
-                st["updatedAt"] = iso_now()
-                save_state(st)
+        _update_eval_run(
+            _CAT_DOG_EVAL_STORE,
+            eval_id,
+            lambda run, st: _mark_eval_succeeded(
+                run,
+                st,
+                res,
+                done_log=f"[done] 真实评测完成：{res['correctSamples']}/{res['totalSamples']} 正确，平均单图 {res['latencyMs']} ms，已更新排行榜",
+                touch_updated_at=True,
+            ),
+        )
     except Exception as exc:
-        with _STATE_LOCK:
-            st = load_state()
-            run = next((r for r in st["evals"] if r["id"] == eval_id), None)
-            if run:
-                run["status"] = "failed"
-                run["finishedAt"] = iso_now()
-                run["error"] = str(exc)
-                run["logs"].append(f"[error] 评测失败：{exc}")
-                save_state(st)
+        _update_eval_run(_CAT_DOG_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_failed(run, exc))
 
 
 def _run_dehaze_eval_bg(eval_id: str, algo_id: str):
-    def on_progress(pct: int, msg: str | None):
-        with _STATE_LOCK:
-            st = load_dehaze_state()
-            if not st:
-                return
-            run = next((r for r in st["evals"] if r["id"] == eval_id), None)
-            if not run:
-                return
-            run["progress"] = pct
-            if msg:
-                run["logs"].append(msg)
-            save_dehaze_state(st)
+    on_progress = _make_progress_callback(_DEHAZE_EVAL_STORE, eval_id)
 
     try:
         spec = DEHAZE_ALGOS[algo_id]
-        with _STATE_LOCK:
-            st = load_dehaze_state()
-            if st:
-                run = next((r for r in st["evals"] if r["id"] == eval_id), None)
-                if run:
-                    run["status"] = "running"
-                    run["startedAt"] = iso_now()
-                    hw = "CPU (NumPy + Pillow)" if spec.arch == "dcp" else hardware_label()
-                    run["logs"].append(f"[scheduler] 开始在 {hw} 上执行真实去雾评测（{spec.title}）")
-                    save_dehaze_state(st)
+        hw = "CPU (NumPy + Pillow)" if spec.arch == "dcp" else hardware_label()
+        start_log = f"[scheduler] 开始在 {hw} 上执行真实去雾评测（{spec.title}）"
+        _update_eval_run(_DEHAZE_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_running(run, start_log))
 
         res = evaluate_dehaze_on_test(algo_id, on_progress=on_progress)
 
-        with _STATE_LOCK:
-            st = load_dehaze_state()
-            if st:
-                run = next((r for r in st["evals"] if r["id"] == eval_id), None)
-                if run:
-                    for other in st["evals"]:
-                        if (
-                            other["id"] != eval_id
-                            and other["algorithmId"] == run["algorithmId"]
-                            and other["algoVersion"] == run["algoVersion"]
-                            and other["benchmarkId"] == run["benchmarkId"]
-                        ):
-                            other["isLatestValid"] = False
-                    run["status"] = "succeeded"
-                    run["progress"] = 100
-                    run["finishedAt"] = iso_now()
-                    run["metrics"] = res["metrics"]
-                    run["durationSec"] = res["durationSec"]
-                    run["peakGpuMemGB"] = res["peakGpuMemGB"]
-                    run["latencyMs"] = res["latencyMs"]
-                    run["isLatestValid"] = True
-                    run["perClass"] = res["perClass"]
-                    run["errorSamples"] = res["errorSamples"]
-                    run["logs"].append(
-                        f"[done] 真实评测完成：PSNR={res['metrics']['psnr']:.2f} dB，SSIM={res['metrics']['ssim']:.4f}，平均单图 {res['latencyMs']} ms，已更新排行榜"
-                    )
-                    save_dehaze_state(st)
+        _update_eval_run(
+            _DEHAZE_EVAL_STORE,
+            eval_id,
+            lambda run, st: _mark_eval_succeeded(
+                run,
+                st,
+                res,
+                done_log=f"[done] 真实评测完成：PSNR={res['metrics']['psnr']:.2f} dB，SSIM={res['metrics']['ssim']:.4f}，平均单图 {res['latencyMs']} ms，已更新排行榜",
+                set_hardware=False,
+            ),
+        )
     except Exception as exc:
-        with _STATE_LOCK:
-            st = load_dehaze_state()
-            if st:
-                run = next((r for r in st["evals"] if r["id"] == eval_id), None)
-                if run:
-                    run["status"] = "failed"
-                    run["finishedAt"] = iso_now()
-                    run["error"] = str(exc)
-                    run["logs"].append(f"[error] 评测失败：{exc}")
-                    save_dehaze_state(st)
+        _update_eval_run(_DEHAZE_EVAL_STORE, eval_id, lambda run, _st: _mark_eval_failed(run, exc))
 
 
 @app.post("/real-api/evals")
@@ -1347,68 +1375,29 @@ def _find_any_algo_version(algo_id: str, version: str) -> tuple[dict | None, dic
 
 
 def _run_unified_eval_bg(eval_id: str, algorithm_id: str, version: str, bench: dict, params: dict):
-    def on_progress(pct: int, msg: str | None):
-        with _CUSTOM_LOCK:
-            cst = load_custom_state()
-            run = next((r for r in cst["evals"] if r["id"] == eval_id), None)
-            if not run:
-                return
-            run["progress"] = pct
-            if msg:
-                run["logs"].append(msg)
-            save_custom_state(cst)
+    on_progress = _make_progress_callback(_UNIFIED_EVAL_STORE, eval_id)
 
     try:
-        with _CUSTOM_LOCK:
-            cst = load_custom_state()
-            run = next((r for r in cst["evals"] if r["id"] == eval_id), None)
-            if run:
-                run["status"] = "running"
-                run["startedAt"] = iso_now()
-                run["logs"].append(f"[scheduler] 开始在 {hardware_label()} 上执行标准化真实评测")
-                save_custom_state(cst)
+        start_log = f"[scheduler] 开始在 {hardware_label()} 上执行标准化真实评测"
+        _update_eval_run(_UNIFIED_EVAL_STORE, eval_id, lambda run, _cst: _mark_eval_running(run, start_log))
 
         res = run_unified_evaluation(algorithm_id, version, bench, params, on_progress=on_progress)
 
-        with _CUSTOM_LOCK:
-            cst = load_custom_state()
-            run = next((r for r in cst["evals"] if r["id"] == eval_id), None)
-            if run:
-                for other in cst["evals"]:
-                    if (
-                        other["id"] != eval_id
-                        and other["algorithmId"] == run["algorithmId"]
-                        and other["algoVersion"] == run["algoVersion"]
-                        and other["benchmarkId"] == run["benchmarkId"]
-                    ):
-                        other["isLatestValid"] = False
-                run["status"] = "succeeded"
-                run["progress"] = 100
-                run["finishedAt"] = iso_now()
-                run["metrics"] = res["metrics"]
-                run["durationSec"] = res["durationSec"]
-                run["peakGpuMemGB"] = res["peakGpuMemGB"]
-                run["latencyMs"] = res["latencyMs"]
-                run["hardware"] = res["hardware"]
-                run["isLatestValid"] = True
-                run["perClass"] = res["perClass"]
-                run["errorSamples"] = res["errorSamples"]
-                run["logs"].append(f"[done] 真实评测完成（{res['totalSamples']} 条样本，均耗 {res['latencyMs']} ms），已更新排行榜")
-                # 更新自定义算法 evalCount
-                ca = next((a for a in cst["algorithms"] if a["id"] == algorithm_id), None)
-                if ca:
-                    ca["evalCount"] = len([e for e in cst["evals"] if e["algorithmId"] == algorithm_id and e["status"] == "succeeded"])
-                save_custom_state(cst)
+        def _finish(run: dict, cst: dict) -> None:
+            _mark_eval_succeeded(
+                run,
+                cst,
+                res,
+                done_log=f"[done] 真实评测完成（{res['totalSamples']} 条样本，均耗 {res['latencyMs']} ms），已更新排行榜",
+            )
+            # 更新自定义算法 evalCount
+            ca = next((a for a in cst["algorithms"] if a["id"] == algorithm_id), None)
+            if ca:
+                ca["evalCount"] = len([e for e in cst["evals"] if e["algorithmId"] == algorithm_id and e["status"] == "succeeded"])
+
+        _update_eval_run(_UNIFIED_EVAL_STORE, eval_id, _finish)
     except Exception as exc:
-        with _CUSTOM_LOCK:
-            cst = load_custom_state()
-            run = next((r for r in cst["evals"] if r["id"] == eval_id), None)
-            if run:
-                run["status"] = "failed"
-                run["finishedAt"] = iso_now()
-                run["error"] = str(exc)
-                run["logs"].append(f"[error] 评测失败：{exc}")
-                save_custom_state(cst)
+        _update_eval_run(_UNIFIED_EVAL_STORE, eval_id, lambda run, _cst: _mark_eval_failed(run, exc))
 
 
 def _trigger_unified_eval(req: EvalRequest) -> dict:

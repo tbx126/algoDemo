@@ -12,7 +12,8 @@
 
 ## 重构（安全网全部完成后才做）
 
-- [ ] R1 | P1 | M | backend/server.py | 三个后台执行函数结构几乎相同（on_progress / 置 running / 成功写结果并下线旧记录 / 失败写 error），抽出共用的"评测记录更新"辅助函数，各通道只保留差异部分 | S3 测试通过，行为不变
+- [x] R1 | P1 | M | backend/server.py | 三个后台执行函数结构几乎相同（on_progress / 置 running / 成功写结果并下线旧记录 / 失败写 error），抽出共用的"评测记录更新"辅助函数，各通道只保留差异部分 | S3 测试通过，行为不变
+- [ ] R1b | P3 | S | backend/server.py | R1 后续（agy 审阅意见）：_mark_eval_succeeded 的 set_hardware/touch_updated_at 布尔开关不直观；_run_*_bg 中多参数 lambda 与 _st/_cst 占位参数风格不统一，可统一为局部 def；过长单行折行。不建议再抽"生命周期模板"，以免过度抽象 | 全部测试通过
 - [ ] R2 | P1 | S | backend/server.py | 三处手工拼装 run 记录（queued 初始字典）字段重复，抽出 `new_eval_run(...)` 构造函数 | S1 测试通过
 - [ ] R3 | P2 | S | backend/server.py | 状态值 "queued"/"running"/"succeeded"/"failed"、id 前缀 "ev-real-"/"ev-dehaze-"/"ev-custom-"、random 算法的假 digest 是魔法字符串，改为模块常量 | 全部测试通过
 - [ ] R4 | P2 | M | backend/server.py → backend/eval/ | 把评测请求模型、通道分发、后台执行、查询从 1800 行的 server.py 移到 `backend/eval/` 包，server.py 只注册路由 | 全部测试通过，路由路径不变
