@@ -573,3 +573,169 @@ def test_统一通道_缺省字段回退默认值(eval_env, monkeypatch):
     assert data["weightsHash"] == ""
     assert data["logs"][0].startswith("[scheduler]")
     assert eval_env.threads[0].target is server._run_unified_eval_bg
+
+
+def test_评测列表_按custom_猫狗_去雾_pf_sf顺序合并(eval_env, monkeypatch):
+    """GET /real-api/evals 按 custom、cat-dog、dehaze、pf、sf 顺序返回全部评测记录"""
+    eval_env.custom_state["evals"] = [
+        {"id": "ev-custom-1", "source": "custom"},
+        {"id": "ev-custom-2", "source": "custom"},
+    ]
+    eval_env.state["evals"] = [{"id": "ev-catdog-1", "source": "catdog"}]
+    eval_env.dehaze_state["evals"] = [{"id": "ev-dehaze-1", "source": "dehaze"}]
+    monkeypatch.setattr(
+        server,
+        "list_evals_pf",
+        lambda: [{"id": "ev-pf-1", "source": "pf"}],
+    )
+    monkeypatch.setattr(
+        server,
+        "list_evals_sf",
+        lambda: [{"id": "ev-sf-1", "source": "sf"}],
+    )
+
+    resp = eval_env.client.get("/real-api/evals")
+
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {"id": "ev-custom-1", "source": "custom"},
+        {"id": "ev-custom-2", "source": "custom"},
+        {"id": "ev-catdog-1", "source": "catdog"},
+        {"id": "ev-dehaze-1", "source": "dehaze"},
+        {"id": "ev-pf-1", "source": "pf"},
+        {"id": "ev-sf-1", "source": "sf"},
+    ]
+    assert len(eval_env.state["evals"]) == 1
+
+
+def test_评测列表_去雾状态为空时跳过且不报错(eval_env, monkeypatch):
+    """load_dehaze_state 返回 None 时跳过去雾列表并正常合并其余来源"""
+    eval_env.dehaze_state = None
+    eval_env.custom_state["evals"] = [{"id": "ev-custom-1", "source": "custom"}]
+    eval_env.state["evals"] = [{"id": "ev-catdog-1", "source": "catdog"}]
+    monkeypatch.setattr(server, "list_evals_pf", lambda: [{"id": "ev-pf-1", "source": "pf"}])
+    monkeypatch.setattr(server, "list_evals_sf", lambda: [{"id": "ev-sf-1", "source": "sf"}])
+
+    resp = eval_env.client.get("/real-api/evals")
+
+    assert resp.status_code == 200
+    assert resp.json() == [
+        {"id": "ev-custom-1", "source": "custom"},
+        {"id": "ev-catdog-1", "source": "catdog"},
+        {"id": "ev-pf-1", "source": "pf"},
+        {"id": "ev-sf-1", "source": "sf"},
+    ]
+
+
+def test_评测详情_sf命中时直接返回且优先于其他来源(eval_env, monkeypatch):
+    """find_eval_sf 命中时直接返回，不再回退到 pf、custom、cat-dog 或 dehaze"""
+    shared_id = "ev-shared-1"
+    sf_record = {"id": shared_id, "source": "sf"}
+    eval_env.custom_state["evals"] = [{"id": shared_id, "source": "custom"}]
+    eval_env.state["evals"] = [{"id": shared_id, "source": "catdog"}]
+    eval_env.dehaze_state["evals"] = [{"id": shared_id, "source": "dehaze"}]
+
+    sf_calls = []
+
+    def fake_find_sf(eval_id):
+        sf_calls.append(eval_id)
+        return sf_record
+
+    def fail_find_pf(*args, **kwargs):
+        raise AssertionError("find_eval_sf 命中后不应再调用 find_eval_pf")
+
+    monkeypatch.setattr(server, "find_eval_sf", fake_find_sf)
+    monkeypatch.setattr(server, "find_eval_pf", fail_find_pf)
+
+    resp = eval_env.client.get(f"/real-api/evals/{shared_id}")
+
+    assert resp.status_code == 200
+    assert resp.json() == sf_record
+    assert sf_calls == [shared_id]
+
+
+def test_评测详情_sf未命中pf命中时优先返回pf(eval_env, monkeypatch):
+    """find_eval_sf 返回 None 且 find_eval_pf 命中时优先返回 pf 结果"""
+    shared_id = "ev-shared-2"
+    pf_record = {"id": shared_id, "source": "pf"}
+    eval_env.custom_state["evals"] = [{"id": shared_id, "source": "custom"}]
+    eval_env.state["evals"] = [{"id": shared_id, "source": "catdog"}]
+    eval_env.dehaze_state["evals"] = [{"id": shared_id, "source": "dehaze"}]
+
+    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: pf_record)
+
+    resp = eval_env.client.get(f"/real-api/evals/{shared_id}")
+
+    assert resp.status_code == 200
+    assert resp.json() == pf_record
+
+
+def test_评测详情_sf与pf未命中时优先返回custom(eval_env, monkeypatch):
+    """sf 与 pf 均未命中时，按 custom -> cat-dog -> dehaze 优先返回 custom"""
+    shared_id = "ev-shared-3"
+    custom_record = {"id": shared_id, "source": "custom"}
+    eval_env.custom_state["evals"] = [custom_record]
+    eval_env.state["evals"] = [{"id": shared_id, "source": "catdog"}]
+    eval_env.dehaze_state["evals"] = [{"id": shared_id, "source": "dehaze"}]
+
+    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: None)
+
+    resp = eval_env.client.get(f"/real-api/evals/{shared_id}")
+
+    assert resp.status_code == 200
+    assert resp.json() == custom_record
+
+
+def test_评测详情_猫狗状态命中时优先于去雾状态(eval_env, monkeypatch):
+    """sf、pf、custom 均未命中时，cat-dog state 命中优先于 dehaze state"""
+    shared_id = "ev-shared-4"
+    catdog_record = {"id": shared_id, "source": "catdog"}
+    eval_env.state["evals"] = [catdog_record]
+    eval_env.dehaze_state["evals"] = [{"id": shared_id, "source": "dehaze"}]
+
+    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: None)
+
+    resp = eval_env.client.get(f"/real-api/evals/{shared_id}")
+
+    assert resp.status_code == 200
+    assert resp.json() == catdog_record
+
+
+def test_评测详情_前序未命中时回退返回去雾记录(eval_env, monkeypatch):
+    """仅 dehaze state 存在目标 id 时返回去雾评测记录"""
+    target_id = "ev-dehaze-only"
+    dehaze_record = {"id": target_id, "source": "dehaze"}
+    eval_env.dehaze_state["evals"] = [dehaze_record]
+
+    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: None)
+
+    resp = eval_env.client.get(f"/real-api/evals/{target_id}")
+
+    assert resp.status_code == 200
+    assert resp.json() == dehaze_record
+
+
+@pytest.mark.parametrize(
+    "dehaze_state",
+    [
+        {"algorithms": {}, "evals": [{"id": "ev-other"}]},
+        None,
+    ],
+)
+def test_评测详情_全部未命中返回404(eval_env, monkeypatch, dehaze_state):
+    """所有来源均未命中（含 dehaze state 为 None）时返回 404 与固定错误信息"""
+    eval_env.custom_state["evals"] = [{"id": "ev-other-custom"}]
+    eval_env.state["evals"] = [{"id": "ev-other-catdog"}]
+    eval_env.dehaze_state = dehaze_state
+
+    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: None)
+
+    resp = eval_env.client.get("/real-api/evals/ev-not-found")
+
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "评测记录不存在"
