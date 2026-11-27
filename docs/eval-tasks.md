@@ -92,8 +92,8 @@ flowchart TD
 | --- | --- | --- | --- | --- | --- | --- |
 | **SF**（故障检测） | `algorithmId in server_fault_api.ALGOS` 且 `benchmarkId in _benchmarks()`（单边命中报 400） | `backend/state/server_fault_evals.json` | 读写用 `server_fault_api._LOCK`；评测期用 `eval_lock.EVAL_LOCK` | `ev-sf-` | `trigger_eval_sf` → `server_fault_api._run_eval` | `"v1.0.0"` |
 | **PF**（功率预测） | `algorithmId in power_forecast_api.ALGOS`、`benchmarkId in _benchmarks()` 且 `algoVersion == "v1.0.0"` | `backend/state/power_forecast_evals.json` | 读写用 `power_forecast_api._LOCK`；评测期用 `eval_lock.EVAL_LOCK` | `ev-pf-` | `trigger_eval_pf` → `power_forecast_api._run_eval` | `"v2.0.0"` |
-| **Dehaze**（图像去雾） | `algorithmId in DEHAZE_ALGOS` 且 `benchmarkId == "dehaze-bench"` | `backend/state/dehaze_state.json`（`evals` 字段） | 读写用 `server._STATE_LOCK`（`_DEHAZE_EVAL_STORE`）；评测期用 `EVAL_LOCK` | `ev-dehaze-` | `trigger_real_eval` → `_run_dehaze_eval_bg` | `"v1.0.0"` |
-| **Cat-Dog**（猫狗/随机） | `algorithmId in ("Admin/cat-dog-classifier", "Admin/random")` 且 `benchmarkId == "cat-dog-cls-bench"` | `backend/state/real_state.json`（`evals` 字段） | 读写用 `server._STATE_LOCK`（`_CAT_DOG_EVAL_STORE`）；评测期用 `EVAL_LOCK` | `ev-real-` | `trigger_real_eval` → `_run_eval_bg` | `"v1.2.0"` |
+| **Dehaze**（图像去雾） | `algorithmId in DEHAZE_ALGOS` 且 `benchmarkId == "dehaze-bench"` | `backend/state/dehaze_state.json`（`evals` 字段） | 读写用 `app_state._STATE_LOCK`（`evals.records._DEHAZE_EVAL_STORE`）；评测期用 `EVAL_LOCK` | `ev-dehaze-` | `trigger_real_eval` → `_run_dehaze_eval_bg` | `"v1.0.0"` |
+| **Cat-Dog**（猫狗/随机） | `algorithmId in ("Admin/cat-dog-classifier", "Admin/random")` 且 `benchmarkId == "cat-dog-cls-bench"` | `backend/state/real_state.json`（`evals` 字段） | 读写用 `app_state._STATE_LOCK`（`evals.records._CAT_DOG_EVAL_STORE`）；评测期用 `EVAL_LOCK` | `ev-real-` | `trigger_real_eval` → `_run_eval_bg` | `"v1.2.0"` |
 | **Unified**（统一兜底） | 上述均未命中，且 `_find_any_benchmark` 与 `_find_any_algo_version` 均命中 | `backend/state/custom_state.json`（`evals` 字段） | 读写用 `custom_registry._CUSTOM_LOCK`（`_UNIFIED_EVAL_STORE`）；评测期用 `EVAL_LOCK` | `ev-custom-` | `_trigger_unified_eval` → `_run_unified_eval_bg` | `bench.get("evaluatorVersion", "v1.0.0")` |
 
 > `backend/eval_lock.py` 中的 `EVAL_LOCK` 由全部五条通道在执行评测期间持有：同一时间只跑一个评测，保证耗时与显存峰值测量互不干扰。等锁期间记录保持 `queued`，拿到锁后才置为 `running`。
@@ -124,10 +124,10 @@ flowchart TD
 ## 6. 常见修改指引
 
 ### 新增一条评测通道需要修改的位置
-1. **后端独立模块**（建议参考 `server_fault_api.py` / `power_forecast_api.py`）：定义独立的 state 文件路径、文件读写锁、带固定前缀的 `eval_id` 生成逻辑，实现 `trigger_eval_*`、`list_evals_*`、`find_eval_*` 与 `bootstrap_*`；执行推理评测时使用 `eval_lock.EVAL_LOCK`。若复用 `server.py` 的 `_EvalStateStore` 模式，则需新增状态加载/保存函数、`_EvalStateStore` 实例、ID 前缀常量及 `_run_*_bg`。
-2. **后端路由与聚合（`backend/server.py`）**：
-   - 若新通道带有算法推理路由，必须在通用路由 `/real-api/algorithms/Admin/{algo_name}/infer` 之前调用 `app.include_router(...)`。
-   - 在 `bootstrap`、`trigger_real_eval`（注意放在 `_trigger_unified_eval` 兜底之前）、`list_real_evals` 与 `get_real_eval` 中接入新通道函数。
+1. **后端独立模块**（建议参考 `server_fault_api.py` / `power_forecast_api.py`）：定义独立的 state 文件路径、文件读写锁、带固定前缀的 `eval_id` 生成逻辑，实现 `trigger_eval_*`、`list_evals_*`、`find_eval_*` 与 `bootstrap_*`；执行推理评测时使用 `eval_lock.EVAL_LOCK`。若复用 `evals/` 包的模式，则在 `app_state.py`（或自己的模块）新增状态加载/保存函数，在 `evals/records.py` 新增 `_EvalStateStore` 实例，在 `evals/constants.py` 新增 ID 前缀常量，在 `evals/runners.py` 新增 `_run_*_bg`。
+2. **后端路由与聚合**：
+   - 若新通道带有算法推理路由，必须在 `backend/server.py` 中通用路由 `/real-api/algorithms/Admin/{algo_name}/infer` 之前调用 `app.include_router(...)`。
+   - 在 `server.py` 的 `bootstrap`、`evals/dispatch.py` 的 `trigger_eval`（注意放在 `_trigger_unified_eval` 兜底之前）、`evals/queries.py` 的 `list_evals` 与 `get_eval` 中接入新通道函数。
    - 若有导入时自启线程，需同步在 `backend/tests/conftest.py` 中将其 stub 为 `_noop`。
 3. **前端接入**：
    - 在 `src/api/index.ts` 的 `getEval` 前缀判断中加入新 ID 前缀，确保详情页轮询走 `/real-api/evals/{id}`。
@@ -142,8 +142,8 @@ cd backend; uv run pytest
 ### 测试隔离机制
 - **兜底屏蔽矩阵评测线程（`backend/tests/conftest.py`）**：矩阵评测已移到 `lifespan`，仅 import 不会启动；conftest 仍在首次 `import server` 前把 `power_forecast_api.ensure_matrix_evals_pf` 和 `server_fault_api.ensure_matrix_evals_sf` 替换为 `_noop`，避免测试导入阶段启动全量矩阵评测线程。
 - **API 层隔离（`backend/tests/test_eval_api.py` 的 `eval_env`）**：
-  - `monkeypatch` 替换 `server` 中的 `load_state`/`save_state`、`load_dehaze_state`/`save_dehaze_state`、`load_custom_state`/`save_custom_state` 为内存对象，并让 `load_dataset_meta`/`load_dehaze_meta` 抛错以防误读磁盘。
-  - 仅替换 `server.threading` 为 `SimpleNamespace(Thread=FakeThread, Lock=threading.Lock)`，既能捕获后台线程目标与参数而不实际执行，又不影响 `TestClient` 内部 `anyio` 线程。
+  - `monkeypatch` 替换源模块上的函数：`app_state` 的 `load_state`/`save_state`、`load_dehaze_state`/`save_dehaze_state`，`custom_registry` 的 `load_custom_state`/`save_custom_state` 为内存对象，并让 `app_state.load_dataset_meta`/`load_dehaze_meta` 抛错以防误读磁盘。`evals` 包内一律以 `模块.属性` 方式调用依赖，所以替换源模块即可生效。
+  - 仅替换 `evals.dispatch.threading` 为 `SimpleNamespace(Thread=FakeThread, Lock=threading.Lock)`，既能捕获后台线程目标与参数而不实际执行，又不影响 `TestClient` 内部 `anyio` 线程。
   - 默认将 `trigger_eval_sf` / `trigger_eval_pf` 替换为返回 `None`，并固定 `hardware_label`。
 - **Runner 层隔离（`backend/tests/test_eval_runners.py` 的 `isolated_env`）**：
   - 内存深拷贝模拟三份 state（`_EvalStateStore` 通过 `lambda` 包裹 `load`/`save`，确保运行时查找模块全局函数从而使 `monkeypatch` 生效）。
@@ -154,5 +154,5 @@ cd backend; uv run pytest
 ## 7. 已知问题与待决定事项
 
 - ~~`server.py` 导入即启动 SF/PF 矩阵评测线程~~：已改为在 FastAPI `lifespan` 中启动（`_lifespan`），仅 `import server` 不再启动后台线程；`conftest.py` 中的屏蔽保留作兜底。
-- **评测核心逻辑仍耦合在约 1800 行的 `backend/server.py` 中**：`EvalRequest`、`_EvalStateStore`、`_update_eval_run`、`_new_queued_eval_run`、`_mark_eval_*`、三个 `_run_*_bg` 以及 `trigger_real_eval` / `_trigger_unified_eval` / `list_real_evals` / `get_real_eval` 等评测逻辑尚未像 `server_fault_api.py` 和 `power_forecast_api.py` 那样拆分为独立模块。
+- ~~评测核心逻辑耦合在约 1800 行的 `backend/server.py` 中~~：已拆分（H2）。共享状态在 `app_state.py`，内置资产卡片在 `builtin_catalog.py`，评测代码在 `evals/` 包：`constants`（常量）、`records`（记录构造与状态变更）、`runners`（后台执行）、`dispatch`（通道分发）、`queries`（列表/详情）、`api`（路由与请求模型）。
 - **后端没有任务取消能力**：前端 `cancelEval` 只修改本地 `db.evals`，后端无取消接口；因此真实后端的评测记录不显示“取消”按钮，仅前端模拟记录可取消。

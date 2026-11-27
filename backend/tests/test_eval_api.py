@@ -5,7 +5,15 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+import app_state
+import custom_registry
+import dehaze_registry
+import evals.dispatch
+import evals.runners
+import model_registry
+import power_forecast_api
 import server
+import server_fault_api
 
 
 @pytest.fixture
@@ -19,7 +27,7 @@ def eval_env(monkeypatch):
                 "weightsHash": f"sha256:dehaze-wt-{spec.arch}",
             }
         ]
-        for algo_id, spec in server.DEHAZE_ALGOS.items()
+        for algo_id, spec in dehaze_registry.DEHAZE_ALGOS.items()
     }
 
     env = SimpleNamespace(
@@ -85,23 +93,23 @@ def eval_env(monkeypatch):
     def fail_meta(*args, **kwargs):
         raise AssertionError("不应读取真实元数据")
 
-    monkeypatch.setattr(server, "load_state", fake_load_state)
-    monkeypatch.setattr(server, "save_state", fake_save_state)
-    monkeypatch.setattr(server, "load_dehaze_state", fake_load_dehaze_state)
-    monkeypatch.setattr(server, "save_dehaze_state", fake_save_dehaze_state)
-    monkeypatch.setattr(server, "load_custom_state", fake_load_custom_state)
-    monkeypatch.setattr(server, "save_custom_state", fake_save_custom_state)
-    monkeypatch.setattr(server, "load_dataset_meta", fail_meta)
-    monkeypatch.setattr(server, "load_dehaze_meta", fail_meta)
-    # 仅替换 server 模块引用的 threading，避免影响 TestClient 内部 anyio 线程
+    monkeypatch.setattr(app_state, "load_state", fake_load_state)
+    monkeypatch.setattr(app_state, "save_state", fake_save_state)
+    monkeypatch.setattr(app_state, "load_dehaze_state", fake_load_dehaze_state)
+    monkeypatch.setattr(app_state, "save_dehaze_state", fake_save_dehaze_state)
+    monkeypatch.setattr(custom_registry, "load_custom_state", fake_load_custom_state)
+    monkeypatch.setattr(custom_registry, "save_custom_state", fake_save_custom_state)
+    monkeypatch.setattr(app_state, "load_dataset_meta", fail_meta)
+    monkeypatch.setattr(app_state, "load_dehaze_meta", fail_meta)
+    # 仅替换 evals.dispatch 模块引用的 threading，避免影响 TestClient 内部 anyio 线程
     monkeypatch.setattr(
-        server,
+        evals.dispatch,
         "threading",
         SimpleNamespace(Thread=FakeThread, Lock=threading.Lock),
     )
-    monkeypatch.setattr(server, "trigger_eval_sf", lambda *args, **kwargs: None)
-    monkeypatch.setattr(server, "trigger_eval_pf", lambda *args, **kwargs: None)
-    monkeypatch.setattr(server, "hardware_label", lambda: "MockGPU (24GB)")
+    monkeypatch.setattr(server_fault_api, "trigger_eval_sf", lambda *args, **kwargs: None)
+    monkeypatch.setattr(power_forecast_api, "trigger_eval_pf", lambda *args, **kwargs: None)
+    monkeypatch.setattr(model_registry, "hardware_label", lambda: "MockGPU (24GB)")
 
     env.client = TestClient(server.app)
     return env
@@ -119,8 +127,8 @@ def test_sf_通道命中时直接返回(eval_env, monkeypatch):
     def fail_pf(*args, **kwargs):
         raise AssertionError("sf 命中后不应再调用 trigger_eval_pf")
 
-    monkeypatch.setattr(server, "trigger_eval_sf", fake_sf)
-    monkeypatch.setattr(server, "trigger_eval_pf", fail_pf)
+    monkeypatch.setattr(server_fault_api, "trigger_eval_sf", fake_sf)
+    monkeypatch.setattr(power_forecast_api, "trigger_eval_pf", fail_pf)
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -147,7 +155,7 @@ def test_pf_通道命中时直接返回(eval_env, monkeypatch):
         pf_calls.append((algo_id, version, bench_id, submitted_by))
         return expected
 
-    monkeypatch.setattr(server, "trigger_eval_pf", fake_pf)
+    monkeypatch.setattr(power_forecast_api, "trigger_eval_pf", fake_pf)
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -166,7 +174,7 @@ def test_pf_通道命中时直接返回(eval_env, monkeypatch):
 
 def test_去雾通道_状态为空返回503(eval_env):
     """dehaze state 为 None 时返回 503"""
-    algo_id = next(iter(server.DEHAZE_ALGOS))
+    algo_id = next(iter(dehaze_registry.DEHAZE_ALGOS))
     eval_env.dehaze_state = None
 
     resp = eval_env.client.post(
@@ -185,7 +193,7 @@ def test_去雾通道_状态为空返回503(eval_env):
 
 def test_去雾通道_版本不存在返回404(eval_env):
     """dehaze 算法版本不在 dehaze state 中时返回 404"""
-    algo_id = next(iter(server.DEHAZE_ALGOS))
+    algo_id = next(iter(dehaze_registry.DEHAZE_ALGOS))
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -203,7 +211,7 @@ def test_去雾通道_版本不存在返回404(eval_env):
 
 def test_去雾通道_成功入队并记录字段与后台线程(eval_env):
     """dehaze 通道入队时生成 ev-dehaze- 编号、插至 evals 首位并启动去雾后台线程"""
-    algo_id, spec = next((k, v) for k, v in server.DEHAZE_ALGOS.items() if v.arch == "dcp")
+    algo_id, spec = next((k, v) for k, v in dehaze_registry.DEHAZE_ALGOS.items() if v.arch == "dcp")
     eval_env.dehaze_state["evals"] = [
         {"id": "ev-dehaze-1001"},
         {"id": "ev-dehaze-1002"},
@@ -234,7 +242,7 @@ def test_去雾通道_成功入队并记录字段与后台线程(eval_env):
 
     assert len(eval_env.threads) == 1
     thread = eval_env.threads[0]
-    assert thread.target is server._run_dehaze_eval_bg
+    assert thread.target is evals.runners._run_dehaze_eval_bg
     assert thread.args == (data["id"], algo_id)
     assert thread.daemon is True
     assert thread.started is True
@@ -242,7 +250,7 @@ def test_去雾通道_成功入队并记录字段与后台线程(eval_env):
 
 def test_去雾通道_非dcp算法启用fp16并采用硬件标签(eval_env):
     """非 dcp 去雾算法入队时开启 amp_fp16 并使用 hardware_label 返回的硬件标签"""
-    algo_id, spec = next((k, v) for k, v in server.DEHAZE_ALGOS.items() if v.arch != "dcp")
+    algo_id, spec = next((k, v) for k, v in dehaze_registry.DEHAZE_ALGOS.items() if v.arch != "dcp")
     eval_env.dehaze_state["evals"] = [{"id": "ev-dehaze-1001"}]
 
     resp = eval_env.client.post(
@@ -268,7 +276,7 @@ def test_去雾通道_非dcp算法启用fp16并采用硬件标签(eval_env):
 
     assert len(eval_env.threads) == 1
     thread = eval_env.threads[0]
-    assert thread.target is server._run_dehaze_eval_bg
+    assert thread.target is evals.runners._run_dehaze_eval_bg
     assert thread.args == (data["id"], algo_id)
     assert thread.daemon is True
     assert thread.started is True
@@ -276,7 +284,7 @@ def test_去雾通道_非dcp算法启用fp16并采用硬件标签(eval_env):
 
 def test_猫狗通道_未知版本返回400(eval_env):
     """Admin/cat-dog-classifier 版本不在 VERSION_SPECS 时返回 400"""
-    assert "v9.9.9" not in server.VERSION_SPECS
+    assert "v9.9.9" not in model_registry.VERSION_SPECS
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -294,7 +302,7 @@ def test_猫狗通道_未知版本返回400(eval_env):
 
 def test_猫狗通道_版本未就绪返回404(eval_env):
     """版本在 VERSION_SPECS 中但不在 state.versions 中时返回 404"""
-    assert "v3.0.0" in server.VERSION_SPECS
+    assert "v3.0.0" in model_registry.VERSION_SPECS
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -330,7 +338,7 @@ def test_猫狗通道_成功入队并记录字段与后台线程(eval_env):
     assert data["progress"] == 0
     assert data["evaluatorVersion"] == "v1.2.0"
     assert data["params"] == {
-        "input_size": server.VERSION_SPECS["v1.0.0"].input_size,
+        "input_size": model_registry.VERSION_SPECS["v1.0.0"].input_size,
         "batch_size": 64,
         "fp16": True,
     }
@@ -343,7 +351,7 @@ def test_猫狗通道_成功入队并记录字段与后台线程(eval_env):
 
     assert len(eval_env.threads) == 1
     thread = eval_env.threads[0]
-    assert thread.target is server._run_eval_bg
+    assert thread.target is evals.runners._run_eval_bg
     assert thread.args == (data["id"], "Admin/cat-dog-classifier", "v1.0.0")
     assert thread.daemon is True
     assert thread.started is True
@@ -374,7 +382,7 @@ def test_随机基线通道_成功入队并固定CPU参数(eval_env):
 
     assert len(eval_env.threads) == 1
     thread = eval_env.threads[0]
-    assert thread.target is server._run_eval_bg
+    assert thread.target is evals.runners._run_eval_bg
     assert thread.args == (data["id"], "Admin/random", "v1.0.0")
     assert thread.daemon is True
     assert thread.started is True
@@ -382,7 +390,7 @@ def test_随机基线通道_成功入队并固定CPU参数(eval_env):
 
 def test_随机基线通道_任意版本号成功入队(eval_env):
     """Admin/random 不校验 VERSION_SPECS，使用任意版本号也能成功入队"""
-    assert "v9.9.9" not in server.VERSION_SPECS
+    assert "v9.9.9" not in model_registry.VERSION_SPECS
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -408,7 +416,7 @@ def test_随机基线通道_任意版本号成功入队(eval_env):
 
     assert len(eval_env.threads) == 1
     thread = eval_env.threads[0]
-    assert thread.target is server._run_eval_bg
+    assert thread.target is evals.runners._run_eval_bg
     assert thread.args == (data["id"], "Admin/random", "v9.9.9")
     assert thread.daemon is True
     assert thread.started is True
@@ -417,7 +425,7 @@ def test_随机基线通道_任意版本号成功入队(eval_env):
 @pytest.mark.parametrize(
     ("algorithm_id", "benchmark_id"),
     [
-        (next(iter(server.DEHAZE_ALGOS)), "other-bench"),
+        (next(iter(dehaze_registry.DEHAZE_ALGOS)), "other-bench"),
         ("Admin/cat-dog-classifier", "other-bench"),
     ],
 )
@@ -426,8 +434,8 @@ def test_跨通道回退到统一通道(eval_env, monkeypatch, algorithm_id, ben
     bench = {"id": benchmark_id, "evaluatorVersion": "v1.5.0"}
     algo = {"id": algorithm_id}
     vrec = {"version": "v1.0.0", "imageDigest": "sha256:u-img", "weightsHash": "sha256:u-wt"}
-    monkeypatch.setattr(server, "_find_any_benchmark", lambda bench_id: bench)
-    monkeypatch.setattr(server, "_find_any_algo_version", lambda algo_id, version: (algo, vrec))
+    monkeypatch.setattr(evals.dispatch, "_find_any_benchmark", lambda bench_id: bench)
+    monkeypatch.setattr(evals.dispatch, "_find_any_algo_version", lambda algo_id, version: (algo, vrec))
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -449,7 +457,7 @@ def test_跨通道回退到统一通道(eval_env, monkeypatch, algorithm_id, ben
 
     assert len(eval_env.threads) == 1
     thread = eval_env.threads[0]
-    assert thread.target is server._run_unified_eval_bg
+    assert thread.target is evals.runners._run_unified_eval_bg
     assert thread.args == (data["id"], algorithm_id, "v1.0.0", bench, {})
     assert thread.daemon is True
     assert thread.started is True
@@ -457,9 +465,9 @@ def test_跨通道回退到统一通道(eval_env, monkeypatch, algorithm_id, ben
 
 def test_统一通道_基准不存在返回404(eval_env, monkeypatch):
     """_find_any_benchmark 返回 None 时统一通道返回 404"""
-    monkeypatch.setattr(server, "_find_any_benchmark", lambda bench_id: None)
+    monkeypatch.setattr(evals.dispatch, "_find_any_benchmark", lambda bench_id: None)
     monkeypatch.setattr(
-        server,
+        evals.dispatch,
         "_find_any_algo_version",
         lambda algo_id, version: ({"id": algo_id}, {"version": version}),
     )
@@ -487,8 +495,8 @@ def test_统一通道_基准不存在返回404(eval_env, monkeypatch):
 )
 def test_统一通道_算法或版本不存在返回404(eval_env, monkeypatch, algo_pair):
     """_find_any_algo_version 返回缺算法或缺版本时统一通道返回 404"""
-    monkeypatch.setattr(server, "_find_any_benchmark", lambda bench_id: {"id": bench_id})
-    monkeypatch.setattr(server, "_find_any_algo_version", lambda algo_id, version: algo_pair)
+    monkeypatch.setattr(evals.dispatch, "_find_any_benchmark", lambda bench_id: {"id": bench_id})
+    monkeypatch.setattr(evals.dispatch, "_find_any_algo_version", lambda algo_id, version: algo_pair)
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -513,8 +521,8 @@ def test_统一通道_成功入队并读取基准与版本元信息(eval_env, mo
         "imageDigest": "sha256:img-123",
         "weightsHash": "sha256:wt-456",
     }
-    monkeypatch.setattr(server, "_find_any_benchmark", lambda bench_id: bench)
-    monkeypatch.setattr(server, "_find_any_algo_version", lambda algo_id, version: (algo, vrec))
+    monkeypatch.setattr(evals.dispatch, "_find_any_benchmark", lambda bench_id: bench)
+    monkeypatch.setattr(evals.dispatch, "_find_any_algo_version", lambda algo_id, version: (algo, vrec))
     eval_env.custom_state["evals"] = [{"id": "ev-custom-1001"}]
 
     resp = eval_env.client.post(
@@ -542,7 +550,7 @@ def test_统一通道_成功入队并读取基准与版本元信息(eval_env, mo
 
     assert len(eval_env.threads) == 1
     thread = eval_env.threads[0]
-    assert thread.target is server._run_unified_eval_bg
+    assert thread.target is evals.runners._run_unified_eval_bg
     assert thread.args == (data["id"], "User/my-algo", "v1.0.0", bench, {})
     assert thread.daemon is True
     assert thread.started is True
@@ -553,8 +561,8 @@ def test_统一通道_缺省字段回退默认值(eval_env, monkeypatch):
     bench = {"id": "custom-bench"}
     algo = {"id": "User/my-algo"}
     vrec = {"version": "v1.0.0"}
-    monkeypatch.setattr(server, "_find_any_benchmark", lambda bench_id: bench)
-    monkeypatch.setattr(server, "_find_any_algo_version", lambda algo_id, version: (algo, vrec))
+    monkeypatch.setattr(evals.dispatch, "_find_any_benchmark", lambda bench_id: bench)
+    monkeypatch.setattr(evals.dispatch, "_find_any_algo_version", lambda algo_id, version: (algo, vrec))
 
     resp = eval_env.client.post(
         "/real-api/evals",
@@ -572,7 +580,7 @@ def test_统一通道_缺省字段回退默认值(eval_env, monkeypatch):
     assert data["imageDigest"] == ""
     assert data["weightsHash"] == ""
     assert data["logs"][0].startswith("[scheduler]")
-    assert eval_env.threads[0].target is server._run_unified_eval_bg
+    assert eval_env.threads[0].target is evals.runners._run_unified_eval_bg
 
 
 def test_评测列表_按custom_猫狗_去雾_pf_sf顺序合并(eval_env, monkeypatch):
@@ -584,12 +592,12 @@ def test_评测列表_按custom_猫狗_去雾_pf_sf顺序合并(eval_env, monkey
     eval_env.state["evals"] = [{"id": "ev-catdog-1", "source": "catdog"}]
     eval_env.dehaze_state["evals"] = [{"id": "ev-dehaze-1", "source": "dehaze"}]
     monkeypatch.setattr(
-        server,
+        power_forecast_api,
         "list_evals_pf",
         lambda: [{"id": "ev-pf-1", "source": "pf"}],
     )
     monkeypatch.setattr(
-        server,
+        server_fault_api,
         "list_evals_sf",
         lambda: [{"id": "ev-sf-1", "source": "sf"}],
     )
@@ -613,8 +621,8 @@ def test_评测列表_去雾状态为空时跳过且不报错(eval_env, monkeypa
     eval_env.dehaze_state = None
     eval_env.custom_state["evals"] = [{"id": "ev-custom-1", "source": "custom"}]
     eval_env.state["evals"] = [{"id": "ev-catdog-1", "source": "catdog"}]
-    monkeypatch.setattr(server, "list_evals_pf", lambda: [{"id": "ev-pf-1", "source": "pf"}])
-    monkeypatch.setattr(server, "list_evals_sf", lambda: [{"id": "ev-sf-1", "source": "sf"}])
+    monkeypatch.setattr(power_forecast_api, "list_evals_pf", lambda: [{"id": "ev-pf-1", "source": "pf"}])
+    monkeypatch.setattr(server_fault_api, "list_evals_sf", lambda: [{"id": "ev-sf-1", "source": "sf"}])
 
     resp = eval_env.client.get("/real-api/evals")
 
@@ -644,8 +652,8 @@ def test_评测详情_sf命中时直接返回且优先于其他来源(eval_env, 
     def fail_find_pf(*args, **kwargs):
         raise AssertionError("find_eval_sf 命中后不应再调用 find_eval_pf")
 
-    monkeypatch.setattr(server, "find_eval_sf", fake_find_sf)
-    monkeypatch.setattr(server, "find_eval_pf", fail_find_pf)
+    monkeypatch.setattr(server_fault_api, "find_eval_sf", fake_find_sf)
+    monkeypatch.setattr(power_forecast_api, "find_eval_pf", fail_find_pf)
 
     resp = eval_env.client.get(f"/real-api/evals/{shared_id}")
 
@@ -662,8 +670,8 @@ def test_评测详情_sf未命中pf命中时优先返回pf(eval_env, monkeypatch
     eval_env.state["evals"] = [{"id": shared_id, "source": "catdog"}]
     eval_env.dehaze_state["evals"] = [{"id": shared_id, "source": "dehaze"}]
 
-    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
-    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: pf_record)
+    monkeypatch.setattr(server_fault_api, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(power_forecast_api, "find_eval_pf", lambda eval_id: pf_record)
 
     resp = eval_env.client.get(f"/real-api/evals/{shared_id}")
 
@@ -679,8 +687,8 @@ def test_评测详情_sf与pf未命中时优先返回custom(eval_env, monkeypatc
     eval_env.state["evals"] = [{"id": shared_id, "source": "catdog"}]
     eval_env.dehaze_state["evals"] = [{"id": shared_id, "source": "dehaze"}]
 
-    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
-    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: None)
+    monkeypatch.setattr(server_fault_api, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(power_forecast_api, "find_eval_pf", lambda eval_id: None)
 
     resp = eval_env.client.get(f"/real-api/evals/{shared_id}")
 
@@ -695,8 +703,8 @@ def test_评测详情_猫狗状态命中时优先于去雾状态(eval_env, monke
     eval_env.state["evals"] = [catdog_record]
     eval_env.dehaze_state["evals"] = [{"id": shared_id, "source": "dehaze"}]
 
-    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
-    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: None)
+    monkeypatch.setattr(server_fault_api, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(power_forecast_api, "find_eval_pf", lambda eval_id: None)
 
     resp = eval_env.client.get(f"/real-api/evals/{shared_id}")
 
@@ -710,8 +718,8 @@ def test_评测详情_前序未命中时回退返回去雾记录(eval_env, monke
     dehaze_record = {"id": target_id, "source": "dehaze"}
     eval_env.dehaze_state["evals"] = [dehaze_record]
 
-    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
-    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: None)
+    monkeypatch.setattr(server_fault_api, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(power_forecast_api, "find_eval_pf", lambda eval_id: None)
 
     resp = eval_env.client.get(f"/real-api/evals/{target_id}")
 
@@ -732,8 +740,8 @@ def test_评测详情_全部未命中返回404(eval_env, monkeypatch, dehaze_sta
     eval_env.state["evals"] = [{"id": "ev-other-catdog"}]
     eval_env.dehaze_state = dehaze_state
 
-    monkeypatch.setattr(server, "find_eval_sf", lambda eval_id: None)
-    monkeypatch.setattr(server, "find_eval_pf", lambda eval_id: None)
+    monkeypatch.setattr(server_fault_api, "find_eval_sf", lambda eval_id: None)
+    monkeypatch.setattr(power_forecast_api, "find_eval_pf", lambda eval_id: None)
 
     resp = eval_env.client.get("/real-api/evals/ev-not-found")
 

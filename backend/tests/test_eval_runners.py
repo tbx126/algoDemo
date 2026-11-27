@@ -4,7 +4,12 @@ from __future__ import annotations
 import copy
 import pytest
 
-import server
+import app_state
+import custom_registry
+import dehaze_registry
+import eval_lock
+from evals import runners
+import model_registry
 
 FIXED_NOW = "2026-11-27T12:00:00+08:00"
 FIXED_HW = "MockGPU 16GB"
@@ -50,14 +55,14 @@ def isolated_env(monkeypatch):
         save_counts[key] += 1
         stores[key] = copy.deepcopy(data)
 
-    monkeypatch.setattr(server, "load_state", lambda: _load("state"))
-    monkeypatch.setattr(server, "save_state", lambda st: _save("state", st))
-    monkeypatch.setattr(server, "load_dehaze_state", lambda: _load("dehaze"))
-    monkeypatch.setattr(server, "save_dehaze_state", lambda st: _save("dehaze", st))
-    monkeypatch.setattr(server, "load_custom_state", lambda: _load("custom"))
-    monkeypatch.setattr(server, "save_custom_state", lambda st: _save("custom", st))
-    monkeypatch.setattr(server, "iso_now", lambda: FIXED_NOW)
-    monkeypatch.setattr(server, "hardware_label", lambda: FIXED_HW)
+    monkeypatch.setattr(app_state, "load_state", lambda: _load("state"))
+    monkeypatch.setattr(app_state, "save_state", lambda st: _save("state", st))
+    monkeypatch.setattr(app_state, "load_dehaze_state", lambda: _load("dehaze"))
+    monkeypatch.setattr(app_state, "save_dehaze_state", lambda st: _save("dehaze", st))
+    monkeypatch.setattr(custom_registry, "load_custom_state", lambda: _load("custom"))
+    monkeypatch.setattr(custom_registry, "save_custom_state", lambda st: _save("custom", st))
+    monkeypatch.setattr(app_state, "iso_now", lambda: FIXED_NOW)
+    monkeypatch.setattr(model_registry, "hardware_label", lambda: FIXED_HW)
 
     return {"stores": stores, "save_counts": save_counts}
 
@@ -107,10 +112,10 @@ def test_run_eval_bg_成功更新状态指标日志与最新有效标记(monkeyp
     def fail_if_called(*args, **kwargs):
         raise AssertionError("不应调用 evaluate_random_on_test")
 
-    monkeypatch.setattr(server, "evaluate_version_on_test", fake_eval_version)
-    monkeypatch.setattr(server, "evaluate_random_on_test", fail_if_called)
+    monkeypatch.setattr(model_registry, "evaluate_version_on_test", fake_eval_version)
+    monkeypatch.setattr(model_registry, "evaluate_random_on_test", fail_if_called)
 
-    server._run_eval_bg("ev-new", "Admin/cat-dog-classifier", "v2.0.0")
+    runners._run_eval_bg("ev-new", "Admin/cat-dog-classifier", "v2.0.0")
 
     assert observed == {
         "version": "v2.0.0",
@@ -168,10 +173,10 @@ def test_run_eval_bg_随机基线调用随机评测并记录CPU硬件标签(monk
     def fail_if_called(*args, **kwargs):
         raise AssertionError("不应调用 evaluate_version_on_test")
 
-    monkeypatch.setattr(server, "evaluate_random_on_test", fake_eval_random)
-    monkeypatch.setattr(server, "evaluate_version_on_test", fail_if_called)
+    monkeypatch.setattr(model_registry, "evaluate_random_on_test", fake_eval_random)
+    monkeypatch.setattr(model_registry, "evaluate_version_on_test", fail_if_called)
 
-    server._run_eval_bg("ev-rand-1", "Admin/random", "v1.0.0")
+    runners._run_eval_bg("ev-rand-1", "Admin/random", "v1.0.0")
 
     assert called["random"] is True
     run = stores["state"]["evals"][0]
@@ -197,9 +202,9 @@ def test_run_eval_bg_评测抛异常时标记失败并记录错误日志(monkeyp
         on_progress(50, "进度消息")
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(server, "evaluate_version_on_test", fake_boom)
+    monkeypatch.setattr(model_registry, "evaluate_version_on_test", fake_boom)
 
-    server._run_eval_bg("ev-fail", "Admin/cat-dog-classifier", "v1.0.0")
+    runners._run_eval_bg("ev-fail", "Admin/cat-dog-classifier", "v1.0.0")
 
     evals = {r["id"]: r for r in stores["state"]["evals"]}
     run = evals["ev-fail"]
@@ -238,9 +243,9 @@ def test_run_eval_bg_on_progress传None消息仅更新进度不追加日志(monk
             "totalSamples": 100,
         }
 
-    monkeypatch.setattr(server, "evaluate_version_on_test", fake_eval_version)
+    monkeypatch.setattr(model_registry, "evaluate_version_on_test", fake_eval_version)
 
-    server._run_eval_bg("ev-prog-none", "Admin/cat-dog-classifier", "v1.0.0")
+    runners._run_eval_bg("ev-prog-none", "Admin/cat-dog-classifier", "v1.0.0")
 
     assert observed["progress_after_callback"] == 30
     assert observed["logs_after_callback"] == observed["logs_before"]
@@ -271,9 +276,9 @@ def test_run_eval_bg_评测记录不存在时不报错(monkeypatch, isolated_env
             "totalSamples": 100,
         }
 
-    monkeypatch.setattr(server, "evaluate_version_on_test", fake_eval_version)
+    monkeypatch.setattr(model_registry, "evaluate_version_on_test", fake_eval_version)
 
-    server._run_eval_bg("ev-missing", "Admin/cat-dog-classifier", "v1.0.0")
+    runners._run_eval_bg("ev-missing", "Admin/cat-dog-classifier", "v1.0.0")
 
     assert stores["state"]["evals"] == [existing]
 
@@ -283,8 +288,8 @@ def test_run_eval_bg_评测记录不存在时不报错(monkeypatch, isolated_env
 
 def test_run_dehaze_eval_bg_成功更新状态指标日志与最新有效标记(monkeypatch, isolated_env):
     stores = isolated_env["stores"]
-    algo_id, spec = next((aid, s) for aid, s in server.DEHAZE_ALGOS.items() if s.arch != "dcp")
-    other_algo_id = next(aid for aid in server.DEHAZE_ALGOS if aid != algo_id)
+    algo_id, spec = next((aid, s) for aid, s in dehaze_registry.DEHAZE_ALGOS.items() if s.arch != "dcp")
+    other_algo_id = next(aid for aid in dehaze_registry.DEHAZE_ALGOS if aid != algo_id)
 
     target = _make_eval_record("ev-dh-new", algo_id, "v1.0.0", "dehaze-bench")
     same_combo_old = _make_eval_record(
@@ -320,9 +325,9 @@ def test_run_dehaze_eval_bg_成功更新状态指标日志与最新有效标记(
         observed["progress_after_callback"] = cur_mid["progress"]
         return fake_res
 
-    monkeypatch.setattr(server, "evaluate_dehaze_on_test", fake_dehaze_eval)
+    monkeypatch.setattr(dehaze_registry, "evaluate_dehaze_on_test", fake_dehaze_eval)
 
-    server._run_dehaze_eval_bg("ev-dh-new", algo_id)
+    runners._run_dehaze_eval_bg("ev-dh-new", algo_id)
 
     assert observed == {
         "algo_id": algo_id,
@@ -355,7 +360,7 @@ def test_run_dehaze_eval_bg_成功更新状态指标日志与最新有效标记(
 
 def test_run_dehaze_eval_bg_dcp分支记录CPU硬件标签(monkeypatch, isolated_env):
     stores = isolated_env["stores"]
-    algo_id, spec = next((aid, s) for aid, s in server.DEHAZE_ALGOS.items() if s.arch == "dcp")
+    algo_id, spec = next((aid, s) for aid, s in dehaze_registry.DEHAZE_ALGOS.items() if s.arch == "dcp")
     stores["dehaze"]["evals"] = [
         _make_eval_record("ev-dh-dcp-1", algo_id, spec.version, "dehaze-bench")
     ]
@@ -373,9 +378,9 @@ def test_run_dehaze_eval_bg_dcp分支记录CPU硬件标签(monkeypatch, isolated
             "errorSamples": [],
         }
 
-    monkeypatch.setattr(server, "evaluate_dehaze_on_test", fake_dehaze_eval)
+    monkeypatch.setattr(dehaze_registry, "evaluate_dehaze_on_test", fake_dehaze_eval)
 
-    server._run_dehaze_eval_bg("ev-dh-dcp-1", algo_id)
+    runners._run_dehaze_eval_bg("ev-dh-dcp-1", algo_id)
 
     assert observed["algo_id"] == algo_id
     run = stores["dehaze"]["evals"][0]
@@ -386,7 +391,7 @@ def test_run_dehaze_eval_bg_dcp分支记录CPU硬件标签(monkeypatch, isolated
 
 def test_run_dehaze_eval_bg_评测抛异常时标记失败并记录错误日志(monkeypatch, isolated_env):
     stores = isolated_env["stores"]
-    algo_id = next(aid for aid, s in server.DEHAZE_ALGOS.items() if s.arch != "dcp")
+    algo_id = next(aid for aid, s in dehaze_registry.DEHAZE_ALGOS.items() if s.arch != "dcp")
     fail_rec = _make_eval_record("ev-dh-fail", algo_id, "v1.0.0", "dehaze-bench")
     same_combo_old = _make_eval_record(
         "ev-dh-fail-old", algo_id, "v1.0.0", "dehaze-bench", status="succeeded", is_latest_valid=True
@@ -397,9 +402,9 @@ def test_run_dehaze_eval_bg_评测抛异常时标记失败并记录错误日志(
         on_progress(50, "进度消息")
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(server, "evaluate_dehaze_on_test", fake_boom)
+    monkeypatch.setattr(dehaze_registry, "evaluate_dehaze_on_test", fake_boom)
 
-    server._run_dehaze_eval_bg("ev-dh-fail", algo_id)
+    runners._run_dehaze_eval_bg("ev-dh-fail", algo_id)
 
     evals = {r["id"]: r for r in stores["dehaze"]["evals"]}
     run = evals["ev-dh-fail"]
@@ -414,7 +419,7 @@ def test_run_dehaze_eval_bg_评测抛异常时标记失败并记录错误日志(
 
 def test_run_dehaze_eval_bg_on_progress传None消息仅更新进度不追加日志(monkeypatch, isolated_env):
     stores = isolated_env["stores"]
-    algo_id, spec = next((aid, s) for aid, s in server.DEHAZE_ALGOS.items() if s.arch != "dcp")
+    algo_id, spec = next((aid, s) for aid, s in dehaze_registry.DEHAZE_ALGOS.items() if s.arch != "dcp")
     stores["dehaze"]["evals"] = [
         _make_eval_record("ev-dh-prog-none", algo_id, spec.version, "dehaze-bench")
     ]
@@ -436,9 +441,9 @@ def test_run_dehaze_eval_bg_on_progress传None消息仅更新进度不追加日�
             "errorSamples": [],
         }
 
-    monkeypatch.setattr(server, "evaluate_dehaze_on_test", fake_dehaze_eval)
+    monkeypatch.setattr(dehaze_registry, "evaluate_dehaze_on_test", fake_dehaze_eval)
 
-    server._run_dehaze_eval_bg("ev-dh-prog-none", algo_id)
+    runners._run_dehaze_eval_bg("ev-dh-prog-none", algo_id)
 
     assert observed["progress_after_callback"] == 30
     assert observed["logs_after_callback"] == observed["logs_before"]
@@ -452,7 +457,7 @@ def test_run_dehaze_eval_bg_on_progress传None消息仅更新进度不追加日�
 
 def test_run_dehaze_eval_bg_评测记录不存在时不报错(monkeypatch, isolated_env):
     stores = isolated_env["stores"]
-    algo_id = next(aid for aid, s in server.DEHAZE_ALGOS.items() if s.arch != "dcp")
+    algo_id = next(aid for aid, s in dehaze_registry.DEHAZE_ALGOS.items() if s.arch != "dcp")
     existing = _make_eval_record("ev-dh-keep", algo_id, "v1.0.0", "dehaze-bench", status="succeeded")
     stores["dehaze"]["evals"] = [existing]
 
@@ -467,16 +472,16 @@ def test_run_dehaze_eval_bg_评测记录不存在时不报错(monkeypatch, isola
             "errorSamples": [],
         }
 
-    monkeypatch.setattr(server, "evaluate_dehaze_on_test", fake_dehaze_eval)
+    monkeypatch.setattr(dehaze_registry, "evaluate_dehaze_on_test", fake_dehaze_eval)
 
-    server._run_dehaze_eval_bg("ev-dh-missing", algo_id)
+    runners._run_dehaze_eval_bg("ev-dh-missing", algo_id)
 
     assert stores["dehaze"]["evals"] == [existing]
 
 
 def test_run_dehaze_eval_bg_去雾状态为None时不报错(monkeypatch, isolated_env):
     isolated_env["stores"]["dehaze"] = None
-    algo_id = next(aid for aid, s in server.DEHAZE_ALGOS.items() if s.arch != "dcp")
+    algo_id = next(aid for aid, s in dehaze_registry.DEHAZE_ALGOS.items() if s.arch != "dcp")
 
     def fake_dehaze_eval(passed_algo_id, on_progress=None):
         on_progress(50, "进度消息")
@@ -489,9 +494,9 @@ def test_run_dehaze_eval_bg_去雾状态为None时不报错(monkeypatch, isolate
             "errorSamples": [],
         }
 
-    monkeypatch.setattr(server, "evaluate_dehaze_on_test", fake_dehaze_eval)
+    monkeypatch.setattr(dehaze_registry, "evaluate_dehaze_on_test", fake_dehaze_eval)
 
-    server._run_dehaze_eval_bg("ev-dh-none", algo_id)
+    runners._run_dehaze_eval_bg("ev-dh-none", algo_id)
 
     assert isolated_env["stores"]["dehaze"] is None
     assert isolated_env["save_counts"]["dehaze"] == 0
@@ -556,9 +561,9 @@ def test_run_unified_eval_bg_成功更新状态指标日志最新有效标记与
         observed["progress_after_callback"] = cur_mid["progress"]
         return fake_res
 
-    monkeypatch.setattr(server, "run_unified_evaluation", fake_unified_eval)
+    monkeypatch.setattr(custom_registry, "run_unified_evaluation", fake_unified_eval)
 
-    server._run_unified_eval_bg("ev-u-new", algo_id, "v1.0.0", bench, params)
+    runners._run_unified_eval_bg("ev-u-new", algo_id, "v1.0.0", bench, params)
 
     assert observed == {
         "args": (algo_id, "v1.0.0", bench, params),
@@ -615,9 +620,9 @@ def test_run_unified_eval_bg_评测抛异常时标记失败并记录错误日志
         on_progress(50, "进度消息")
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(server, "run_unified_evaluation", fake_boom)
+    monkeypatch.setattr(custom_registry, "run_unified_evaluation", fake_boom)
 
-    server._run_unified_eval_bg("ev-u-fail", "User/custom-net", "v1.0.0", {"id": "bench-custom-1"}, {})
+    runners._run_unified_eval_bg("ev-u-fail", "User/custom-net", "v1.0.0", {"id": "bench-custom-1"}, {})
 
     evals = {r["id"]: r for r in stores["custom"]["evals"]}
     run = evals["ev-u-fail"]
@@ -655,9 +660,9 @@ def test_run_unified_eval_bg_on_progress传None消息仅更新进度不追加日
             "totalSamples": 10,
         }
 
-    monkeypatch.setattr(server, "run_unified_evaluation", fake_unified_eval)
+    monkeypatch.setattr(custom_registry, "run_unified_evaluation", fake_unified_eval)
 
-    server._run_unified_eval_bg("ev-u-prog-none", "User/custom-net", "v1.0.0", {"id": "bench-custom-1"}, {})
+    runners._run_unified_eval_bg("ev-u-prog-none", "User/custom-net", "v1.0.0", {"id": "bench-custom-1"}, {})
 
     assert observed["progress_after_callback"] == 30
     assert observed["logs_after_callback"] == observed["logs_before"]
@@ -687,9 +692,9 @@ def test_run_unified_eval_bg_评测记录不存在时不报错(monkeypatch, isol
             "totalSamples": 10,
         }
 
-    monkeypatch.setattr(server, "run_unified_evaluation", fake_unified_eval)
+    monkeypatch.setattr(custom_registry, "run_unified_evaluation", fake_unified_eval)
 
-    server._run_unified_eval_bg("ev-u-missing", "User/custom-net", "v1.0.0", {"id": "bench-custom-1"}, {})
+    runners._run_unified_eval_bg("ev-u-missing", "User/custom-net", "v1.0.0", {"id": "bench-custom-1"}, {})
 
     assert stores["custom"]["evals"] == [existing]
 
@@ -715,18 +720,18 @@ def test_其他评测持有EVAL_LOCK时排队保持queued_释放后才执行(mon
         return res
 
     if channel == "cat-dog":
-        key, target = "state", lambda: server._run_eval_bg("ev-lock", "Admin/cat-dog-classifier", "v1.0.0")
-        monkeypatch.setattr(server, "evaluate_version_on_test", fake_eval)
+        key, target = "state", lambda: runners._run_eval_bg("ev-lock", "Admin/cat-dog-classifier", "v1.0.0")
+        monkeypatch.setattr(model_registry, "evaluate_version_on_test", fake_eval)
     elif channel == "dehaze":
-        algo_id = next(iter(server.DEHAZE_ALGOS))
-        key, target = "dehaze", lambda: server._run_dehaze_eval_bg("ev-lock", algo_id)
-        monkeypatch.setattr(server, "evaluate_dehaze_on_test", fake_eval)
+        algo_id = next(iter(dehaze_registry.DEHAZE_ALGOS))
+        key, target = "dehaze", lambda: runners._run_dehaze_eval_bg("ev-lock", algo_id)
+        monkeypatch.setattr(dehaze_registry, "evaluate_dehaze_on_test", fake_eval)
     else:
-        key, target = "custom", lambda: server._run_unified_eval_bg("ev-lock", "Org/algo", "v1.0.0", {"id": "b"}, {})
-        monkeypatch.setattr(server, "run_unified_evaluation", fake_eval)
+        key, target = "custom", lambda: runners._run_unified_eval_bg("ev-lock", "Org/algo", "v1.0.0", {"id": "b"}, {})
+        monkeypatch.setattr(custom_registry, "run_unified_evaluation", fake_eval)
     stores[key]["evals"] = [_make_eval_record("ev-lock", "a", "v1.0.0", "b")]
 
-    server.EVAL_LOCK.acquire()
+    eval_lock.EVAL_LOCK.acquire()
     try:
         worker = threading.Thread(target=target, daemon=True)
         worker.start()
@@ -735,7 +740,7 @@ def test_其他评测持有EVAL_LOCK时排队保持queued_释放后才执行(mon
         assert not called.is_set()
         assert stores[key]["evals"][0]["status"] == "queued"
     finally:
-        server.EVAL_LOCK.release()
+        eval_lock.EVAL_LOCK.release()
     worker.join(timeout=5)
     assert not worker.is_alive()
     assert stores[key]["evals"][0]["status"] == "succeeded"
