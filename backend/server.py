@@ -74,6 +74,7 @@ from custom_registry import (
     validate_dataset_zip,
 )
 from evals.api import router as evals_router
+from standards.api import router as standards_router
 from studio_engine import (
     generate_pipeline_predictor_code,
     publish_studio_pipeline,
@@ -400,6 +401,7 @@ async def infer_dehaze_algo(
 
 
 app.include_router(evals_router)
+app.include_router(standards_router)  # 评测标准目录（指标、面板、参数声明）
 
 
 # ==================== 标准化模板下载 & 自助上传接口 ====================

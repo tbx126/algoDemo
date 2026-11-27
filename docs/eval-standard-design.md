@@ -203,9 +203,16 @@ Metric("top_k_acc", "Top-{k} 准确率", True, "%", 1, primary_ok=True,
 
 | 阶段 | 内容 | 用户可见变化 |
 | --- | --- | --- |
-| S1 | `backend/standards/` 包：`base.py`（Metric/Panel/Param/EvalResult，Metric 支持参数）+ 注册表；把 `server_fault_std`、`power_forecast_std` 的 `METRICS` 和图像任务内置指标迁成声明（计算逻辑不动，现有 key 通过别名兼容）；`GET /real-api/standards` | 无 |
+| S1 ✅ | `backend/standards/` 包：`base.py`（Metric/Panel/Param/EvalResult，Metric 支持参数）+ 注册表；把 `server_fault_std`、`power_forecast_std` 的 `METRICS` 和图像任务内置指标迁成声明（计算逻辑不动，现有 key 通过别名兼容）；`GET /real-api/standards` | 无 |
 | S2 | 统一结果校验（缺失、NaN/Inf、未声明键），接入 5 条评测通道 | 含 NaN 的算法评测会失败并说明原因 |
 | S3 | `BenchmarkConfig` 数据模型；现有基准按当前 `metrics` 自动生成配置；创建基准时后端校验 | 无 |
 | S4 | 前端基准表单改为勾选式；删除前端重复的指标定义 | 新建基准不再手填指标 |
 | S5 | 通用面板组件；`vizServerFault`/`vizPowerForecast` 改为 `panels`（保留旧字段兼容一版）；面板勾选生效 | 基准可选择展示哪些图表 |
 | S6 | 自定义评测器声明与上传校验；算法包统一结构（`algo.yaml` + `standard` 字段），时序模板改名；时序自助上传不开放 | 自定义评测器可以有图表；算法模板统一 |
+
+## 十一、实施记录
+
+- **S1（2026-11-27 完成）**：`backend/standards/`（`base.py` 声明类型、`series.py` 时序标准、`image.py` 图像标准、`registry.py`、`api.py`），`GET /real-api/standards` 与 `GET /real-api/standards/{task}`。时序标准的指标直接读取 `*_std.METRICS`（单一来源）；图像标准的声明由测试在最小测试集上真实运行 `run_unified_evaluation` 校验，输出 key 必须与声明完全一致。
+- S1 盘点时发现两处**指标名不副实**（已在声明的 `known_issue` 中如实标注，修复会改变排行榜数值，待决定）：
+  1. 目标检测的 `map50` 实为 IoU@0.5 下的 F1，`map` 是 F1 × 0.88 的占位数，都没有计算真正的 mAP；
+  2. 统一评测通道的 `peakGpuMemGB` / `peak_mem_gb` 固定写 0.25 GB，并未测量。
