@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Ban, CircleAlert, Clock, Cpu, FileJson, FlaskConical, Gauge, RotateCw, ScrollText } from 'lucide-vue-next'
 import { cancelEval, createEval, getBenchmark, getEval, isRealBackendEval, ApiError } from '@/api'
@@ -17,6 +17,7 @@ import OrgAvatar from '@/components/ui/OrgAvatar.vue'
 import SynthImage from '@/components/ui/SynthImage.vue'
 import SfEvalViz from '@/components/serverfault/SfEvalViz.vue'
 import PfEvalViz from '@/components/powerforecast/PfEvalViz.vue'
+import EvalSectionNav, { type EvalSectionItem } from '@/components/eval/EvalSectionNav.vue'
 import { useRouter } from 'vue-router'
 
 const route = useRoute()
@@ -114,6 +115,39 @@ const perClass = computed(() => {
 })
 const errTypes = ['漏检', '误检', '定位偏差', '类别混淆']
 
+const showMetrics = computed(() => Boolean(bench.value && run.value?.status === 'succeeded'))
+const showViz = computed(() => Boolean(run.value?.status === 'succeeded' && (run.value.vizServerFault || run.value.vizPowerForecast)))
+const showErrorSamples = computed(() => Boolean(can.value.testAccess && ds.value && run.value?.status === 'succeeded' && isImageTask(task.value)))
+
+const navItems = computed<EvalSectionItem[]>(() => {
+  if (!run.value) return []
+  const items: EvalSectionItem[] = []
+  if (showMetrics.value) items.push({ id: 'eval-metrics', label: '指标' })
+  if (showViz.value) items.push({ id: 'eval-viz', label: '可视化' })
+  if (perClass.value.length) items.push({ id: 'eval-per-class', label: '分项结果' })
+  if (showErrorSamples.value) items.push({ id: 'eval-errors', label: '错误样本' })
+  items.push({ id: 'eval-logs', label: '运行日志' })
+  items.push({ id: 'eval-repro', label: '复现信息' })
+  return items
+})
+
+const LOG_WRAP_STORAGE_KEY = 'algohub:eval-log-wrap'
+function loadLogWrap(): boolean {
+  try {
+    return localStorage.getItem(LOG_WRAP_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+const logWrap = ref(loadLogWrap())
+watch(logWrap, (val) => {
+  try {
+    localStorage.setItem(LOG_WRAP_STORAGE_KEY, val ? '1' : '0')
+  } catch {
+    /* ignore storage error */
+  }
+})
+
 async function cancel() {
   await cancelEval(run.value!.id)
   toast('任务已取消', 'info')
@@ -132,8 +166,9 @@ async function rerun() {
 
 <template>
   <StateView :loading="loading && !run" :error="error">
-    <div v-if="run" class="container-page pt-8">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+    <div v-if="run">
+      <div class="container-page pt-8">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div class="min-w-0 sm:flex-1">
           <p class="flex min-w-0 items-center gap-1.5 text-sm text-gray-500" :title="`评测任务 ${run.id}`">
             <FlaskConical class="size-4 shrink-0" />
@@ -164,8 +199,13 @@ async function rerun() {
           </button>
           <button v-if="can.runEval && (run.status === 'succeeded' || run.status === 'failed' || run.status === 'canceled')" class="btn-default" @click="rerun"><RotateCw class="size-4" />按相同配置重跑</button>
         </div>
+        </div>
       </div>
 
+      <!-- 页内导航 -->
+      <EvalSectionNav :items="navItems" />
+
+      <div class="container-page">
       <!-- 进度 -->
       <div v-if="run.status === 'running' || run.status === 'queued'" class="card mt-6 p-4">
         <div class="mb-2 flex justify-between text-sm">
@@ -181,7 +221,7 @@ async function rerun() {
       </div>
 
       <!-- 指标 -->
-      <div v-if="bench && run.status === 'succeeded'" class="mt-6 grid gap-3" :class="metricsGridClass">
+      <div v-if="bench && run.status === 'succeeded'" id="eval-metrics" class="mt-6 grid scroll-mt-32 gap-3" :class="metricsGridClass">
         <div
           v-for="m in bench.metrics"
           :key="m.key"
@@ -203,15 +243,18 @@ async function rerun() {
         </div>
       </div>
 
-      <!-- 服务器故障检测标准：统一评测器折线图（测试集样本曲线仅管理员可见） -->
-      <SfEvalViz v-if="run.status === 'succeeded' && run.vizServerFault" class="mt-6" :viz="run.vizServerFault" :show-cases="can.testAccess" />
-      <!-- 新能源功率预测标准：5 维折线图可视化（测试集单样本曲线仅管理员可见） -->
-      <PfEvalViz v-if="run.status === 'succeeded' && run.vizPowerForecast" class="mt-6" :viz="run.vizPowerForecast" :show-cases="can.testAccess" />
+      <!-- 可视化图表 -->
+      <div v-if="showViz" id="eval-viz" class="mt-6 scroll-mt-32 space-y-6">
+        <!-- 服务器故障检测标准：统一评测器折线图（测试集样本曲线仅管理员可见） -->
+        <SfEvalViz v-if="run.status === 'succeeded' && run.vizServerFault" :viz="run.vizServerFault" :show-cases="can.testAccess" />
+        <!-- 新能源功率预测标准：5 维折线图可视化（测试集单样本曲线仅管理员可见） -->
+        <PfEvalViz v-if="run.status === 'succeeded' && run.vizPowerForecast" :viz="run.vizPowerForecast" :show-cases="can.testAccess" />
+      </div>
 
       <div class="mt-6 grid gap-6 lg:grid-cols-[1fr_380px]">
         <div class="min-w-0 space-y-6">
           <!-- 每类指标 -->
-          <div v-if="perClass.length" class="card p-5">
+          <div v-if="perClass.length" id="eval-per-class" class="card scroll-mt-32 p-5">
             <h2 class="section-title mb-1">{{ run.perClassLabel ?? `各类别 ${primary?.label ?? ''}` }}</h2>
             <p class="mb-4 text-xs text-gray-500">按得分升序，便于定位薄弱类别</p>
             <div class="space-y-2">
@@ -226,7 +269,7 @@ async function rerun() {
           </div>
 
           <!-- 错误样例 -->
-          <div v-if="can.testAccess && ds && run.status === 'succeeded' && isImageTask(task)" class="card p-5">
+          <div v-if="can.testAccess && ds && run.status === 'succeeded' && isImageTask(task)" id="eval-errors" class="card scroll-mt-32 p-5">
             <h2 class="section-title mb-1">错误样例</h2>
             <p class="mb-4 text-xs text-gray-500">
               来自测试集，仅管理员可见<template v-if="run.errorSamples">（展示 {{ run.errorSamples.length }} 个真实误判样本）</template>
@@ -265,14 +308,40 @@ async function rerun() {
           </div>
 
           <!-- 日志 -->
-          <div class="card p-5">
-            <h2 class="section-title mb-3 flex items-center gap-2"><ScrollText class="size-4" />运行日志</h2>
-            <pre class="scroll-thin max-h-72 overflow-auto rounded-lg bg-gray-900 p-3 text-xs leading-relaxed text-gray-100"><span v-for="(l, i) in run.logs" :key="i" class="block" :class="/error|失败|out of memory/i.test(l) ? 'text-rose-400' : l.startsWith('[evaluator]') ? 'text-emerald-300' : ''">{{ l }}</span></pre>
+          <div id="eval-logs" class="card scroll-mt-32 p-5">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 class="section-title flex items-center gap-2"><ScrollText class="size-4" />运行日志</h2>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="logWrap"
+                class="inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors"
+                :class="
+                  logWrap
+                    ? 'border-brand-500/40 bg-brand-50 text-brand-700 dark:border-brand-500/40 dark:bg-brand-950/50 dark:text-brand-300'
+                    : 'border-gray-200 bg-white text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-300 dark:hover:bg-gray-800'
+                "
+                @click="logWrap = !logWrap"
+              >
+                <span>自动换行</span>
+                <span
+                  aria-hidden="true"
+                  class="relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors"
+                  :class="logWrap ? 'bg-brand-600 dark:bg-brand-500' : 'bg-gray-200 dark:bg-gray-700'"
+                >
+                  <span
+                    class="inline-block size-3 rounded-full bg-white shadow-xs transition-transform"
+                    :class="logWrap ? 'translate-x-3.5' : 'translate-x-0.5'"
+                  />
+                </span>
+              </button>
+            </div>
+            <pre class="scroll-thin max-h-72 overflow-auto rounded-lg bg-gray-900 p-3 text-xs leading-relaxed text-gray-100" :class="logWrap ? 'whitespace-pre-wrap break-all' : ''"><span v-for="(l, i) in run.logs" :key="i" class="block" :class="/error|失败|out of memory/i.test(l) ? 'text-rose-400' : l.startsWith('[evaluator]') ? 'text-emerald-300' : ''">{{ l }}</span></pre>
           </div>
         </div>
 
         <!-- 复现信息 -->
-        <aside class="space-y-6">
+        <aside id="eval-repro" class="min-w-0 scroll-mt-32 space-y-6">
           <div class="card p-5">
             <h2 class="section-title mb-3">复现信息</h2>
             <dl class="space-y-2.5 text-sm">
@@ -297,6 +366,7 @@ async function rerun() {
             <button v-if="run.status === 'succeeded' && can.runEval" class="btn-default mt-2 w-full" @click="downloadResult"><FileJson class="size-4" />下载评测结果 JSON</button>
           </div>
         </aside>
+      </div>
       </div>
     </div>
   </StateView>
