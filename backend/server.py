@@ -1147,6 +1147,38 @@ def _make_progress_callback(store: _EvalStateStore, eval_id: str) -> Callable[[i
     return on_progress
 
 
+def _new_queued_eval_run(
+    *,
+    eval_id: str,
+    req: EvalRequest,
+    image_digest: str,
+    weights_hash: str,
+    evaluator_version: str,
+    params: dict[str, Any],
+    hardware: str,
+    first_log: str,
+) -> dict[str, Any]:
+    """构造一条刚入队的评测记录（status=queued、progress=0、isLatestValid=False）。"""
+    return {
+        "id": eval_id,
+        "algorithmId": req.algorithmId,
+        "algoVersion": req.algoVersion,
+        "benchmarkId": req.benchmarkId,
+        "status": "queued",
+        "progress": 0,
+        "submittedBy": req.submittedBy,
+        "submittedAt": iso_now(),
+        "metrics": {},
+        "imageDigest": image_digest,
+        "weightsHash": weights_hash,
+        "evaluatorVersion": evaluator_version,
+        "params": params,
+        "hardware": hardware,
+        "isLatestValid": False,
+        "logs": [first_log],
+    }
+
+
 def _mark_eval_running(run: dict, start_log: str) -> None:
     """将评测记录标记为 running，写入开始时间并追加启动日志。"""
     run["status"] = "running"
@@ -1268,25 +1300,20 @@ def trigger_real_eval(req: EvalRequest):
                 raise HTTPException(status_code=404, detail="版本不存在")
             spec = DEHAZE_ALGOS[req.algorithmId]
             eval_id = f"ev-dehaze-{1001 + len(dst['evals'])}"
-            now = iso_now()
-            run = {
-                "id": eval_id,
-                "algorithmId": req.algorithmId,
-                "algoVersion": req.algoVersion,
-                "benchmarkId": req.benchmarkId,
-                "status": "queued",
-                "progress": 0,
-                "submittedBy": req.submittedBy,
-                "submittedAt": now,
-                "metrics": {},
-                "imageDigest": vrec["imageDigest"],
-                "weightsHash": vrec["weightsHash"],
-                "evaluatorVersion": "v1.0.0",
-                "params": {"tile_size": 0, "amp_fp16": spec.arch != "dcp"},
-                "hardware": "CPU (NumPy + Pillow)" if spec.arch == "dcp" else hardware_label(),
-                "isLatestValid": False,
-                "logs": [f"[scheduler] 真实去雾评测任务 {eval_id} 已入队，目标 {req.algorithmId} {req.algoVersion}（{spec.title}）"],
-            }
+            first_log = (
+                f"[scheduler] 真实去雾评测任务 {eval_id} 已入队，"
+                f"目标 {req.algorithmId} {req.algoVersion}（{spec.title}）"
+            )
+            run = _new_queued_eval_run(
+                eval_id=eval_id,
+                req=req,
+                image_digest=vrec["imageDigest"],
+                weights_hash=vrec["weightsHash"],
+                evaluator_version="v1.0.0",
+                params={"tile_size": 0, "amp_fp16": spec.arch != "dcp"},
+                hardware="CPU (NumPy + Pillow)" if spec.arch == "dcp" else hardware_label(),
+                first_log=first_log,
+            )
             dst["evals"].insert(0, run)
             save_dehaze_state(dst)
         threading.Thread(target=_run_dehaze_eval_bg, args=(eval_id, req.algorithmId), daemon=True).start()
@@ -1312,25 +1339,16 @@ def trigger_real_eval(req: EvalRequest):
                 hw = hardware_label()
 
             eval_id = f"ev-real-{1001 + len(st['evals'])}"
-            now = iso_now()
-            run = {
-                "id": eval_id,
-                "algorithmId": req.algorithmId,
-                "algoVersion": req.algoVersion,
-                "benchmarkId": req.benchmarkId,
-                "status": "queued",
-                "progress": 0,
-                "submittedBy": req.submittedBy,
-                "submittedAt": now,
-                "metrics": {},
-                "imageDigest": vrec["imageDigest"],
-                "weightsHash": vrec["weightsHash"],
-                "evaluatorVersion": "v1.2.0",
-                "params": params,
-                "hardware": hw,
-                "isLatestValid": False,
-                "logs": [f"[scheduler] 真实评测任务 {eval_id} 已入队，目标 {req.algorithmId} {req.algoVersion}"],
-            }
+            run = _new_queued_eval_run(
+                eval_id=eval_id,
+                req=req,
+                image_digest=vrec["imageDigest"],
+                weights_hash=vrec["weightsHash"],
+                evaluator_version="v1.2.0",
+                params=params,
+                hardware=hw,
+                first_log=f"[scheduler] 真实评测任务 {eval_id} 已入队，目标 {req.algorithmId} {req.algoVersion}",
+            )
             st["evals"].insert(0, run)
             save_state(st)
 
@@ -1411,25 +1429,20 @@ def _trigger_unified_eval(req: EvalRequest) -> dict:
     with _CUSTOM_LOCK:
         cst = load_custom_state()
         eval_id = f"ev-custom-{1001 + len(cst['evals'])}"
-        now = iso_now()
-        run = {
-            "id": eval_id,
-            "algorithmId": req.algorithmId,
-            "algoVersion": req.algoVersion,
-            "benchmarkId": req.benchmarkId,
-            "status": "queued",
-            "progress": 0,
-            "submittedBy": req.submittedBy,
-            "submittedAt": now,
-            "metrics": {},
-            "imageDigest": vrec.get("imageDigest", ""),
-            "weightsHash": vrec.get("weightsHash", ""),
-            "evaluatorVersion": bench.get("evaluatorVersion", "v1.0.0"),
-            "params": {},
-            "hardware": hardware_label(),
-            "isLatestValid": False,
-            "logs": [f"[scheduler] 标准化真实评测任务 {eval_id} 已入队：{req.algorithmId} {req.algoVersion} × {req.benchmarkId}"],
-        }
+        first_log = (
+            f"[scheduler] 标准化真实评测任务 {eval_id} 已入队："
+            f"{req.algorithmId} {req.algoVersion} × {req.benchmarkId}"
+        )
+        run = _new_queued_eval_run(
+            eval_id=eval_id,
+            req=req,
+            image_digest=vrec.get("imageDigest", ""),
+            weights_hash=vrec.get("weightsHash", ""),
+            evaluator_version=bench.get("evaluatorVersion", "v1.0.0"),
+            params={},
+            hardware=hardware_label(),
+            first_log=first_log,
+        )
         cst["evals"].insert(0, run)
         save_custom_state(cst)
 
