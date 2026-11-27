@@ -11,3 +11,11 @@
 - 2026-11-27 14:30 | R2 入队评测记录构造函数 _new_queued_eval_run | 通过 | 见本提交 | agy(pro) 一次通过，diff +70/-57；53 例通过、state 未改动；Claude 核对 16 个键顺序与原实现一致；agy 第二意见无行为差异（仅 hardware_label 与 iso_now 求值先后互换，二者均为纯函数）
 - 2026-11-27 14:45 | R3 评测魔法字符串改为常量 + _next_eval_id | 通过 | 见本提交 | agy 一次通过，+67/-24；53 例通过、state 未改动；评测代码范围内已无残留字面量；agy 第二意见逐条核对常量值与拆分后的 f-string 完全一致。R4（移出 server.py）判定为架构调整，转入「需人工决定」H2
 - 2026-11-27 15:00 | R5 评测任务数据流文档 docs/eval-tasks.md | 通过 | 见本提交 | agy 写 158 行（mermaid 数据流图、字段表、五通道对照表、前端分工、新增通道指引、测试隔离说明、已知问题）；Claude 抽查 6 处事实（测试隔离方式、SF/PF evaluatorVersion 与 id 前缀、getEval 前缀判断、cancelEval、EVAL_LOCK 使用范围、轮询间隔）均与代码一致；文档发现的两处真实问题记为 H3、H4
+- 2026-11-27 15:10 | R6 前端评测 API 拆分 | blocked | — | agy(pro) 按约定未改文件、只给方案：需先迁出约 385 行与评测无关的共享底座，超出专项范围，转 H5。前端 typecheck/build 基线通过
+
+## 阶段总结（2026-11-27 15:10，触发停止条件：已无 P0–P2 的 S/M 可做项）
+
+- 完成 9 轮，提交 10 个：安全网 S1–S4（53 个测试，约 1 秒，不触碰 backend/state/）；重构 R1 后台执行函数共用状态更新、R2 入队记录构造函数、R3 魔法字符串常量化；R5 文档 docs/eval-tasks.md
+- 返工 2 次（S1 隔离漏洞、S3 遗漏分支），失败 0 次；agy 登录失效暂停 1 次
+- 剩余可做：R1b（P3，布尔开关与 lambda 风格统一）、R7（P3，EvalDetailView 拆分，前端无测试只能靠 typecheck/build）
+- 需人工决定：H1 import 时启动矩阵评测线程是否改为 startup 事件；H2 评测代码移出 server.py（即拆分 server.py）；H3 取消评测只改前端；H4 EVAL_LOCK 未覆盖全部通道；H5 前端 API 层重组
