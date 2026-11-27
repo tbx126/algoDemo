@@ -8,7 +8,7 @@
 - [x] S1 | P0 | M | backend/tests/test_eval_api.py | `POST /real-api/evals` 特征测试：按 algorithmId/benchmarkId 分发到 sf / pf / dehaze / cat-dog / unified 五条通道；cat-dog 未知版本 400、版本不存在 404；dehaze 未初始化 503、版本不存在 404；unified 基准不存在 / 算法版本不存在 404；返回的 run 记录字段（id 前缀、status=queued、progress=0、logs 首行、params、evaluatorVersion）。用内存假 state 替换 load_*/save_* 并拦截 threading.Thread，不跑真实评测 | `cd backend && uv run pytest tests/test_eval_api.py` 通过，耗时 < 30 秒，不写 backend/state/ 下任何文件
 - [x] S2 | P0 | S | backend/tests/test_eval_api.py | `GET /real-api/evals` 列表合并顺序（custom 在前，其后 cat-dog、dehaze、pf、sf）和 `GET /real-api/evals/{id}` 查找优先级（sf → pf → custom → cat-dog → dehaze）、不存在返回 404 | 同上
 - [x] S3 | P0 | M | backend/tests/test_eval_runners.py | 三个后台执行函数 `_run_eval_bg` / `_run_dehaze_eval_bg` / `_run_unified_eval_bg` 的状态流转：queued→running→succeeded（metrics 等字段写入、同算法版本×基准的旧记录 isLatestValid=False、unified 更新 evalCount）以及异常时 failed + error + `[error]` 日志；用假的 evaluate 函数 | `uv run pytest tests/test_eval_runners.py` 通过
-- [ ] S4 | P1 | S | backend/tests/test_eval_api.py | `GET /real-api/templates/evaluator`（content-type、文件名）与 `POST /real-api/studio/run-eval`（正常透传、异常转 400） | 同上
+- [x] S4 | P1 | S | backend/tests/test_eval_api.py | `GET /real-api/templates/evaluator`（content-type、文件名）与 `POST /real-api/studio/run-eval`（正常透传、异常转 400） | 同上
 
 ## 重构（安全网全部完成后才做）
 

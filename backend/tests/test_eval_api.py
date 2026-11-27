@@ -739,3 +739,48 @@ def test_评测详情_全部未命中返回404(eval_env, monkeypatch, dehaze_sta
 
     assert resp.status_code == 404
     assert resp.json()["detail"] == "评测记录不存在"
+
+
+# ==================== S4：评测器模板下载与工作室批量评测 ====================
+
+
+def test_评测器模板_返回python文件附件(monkeypatch):
+    """模板内容原样返回，content-type 为 text/x-python，文件名固定"""
+    monkeypatch.setattr(server, "build_template_evaluator_py", lambda: b"# evaluator template\n")
+    resp = TestClient(server.app).get("/real-api/templates/evaluator")
+    assert resp.status_code == 200
+    assert resp.content == b"# evaluator template\n"
+    assert resp.headers["content-type"].startswith("text/x-python")
+    assert resp.headers["content-disposition"] == 'attachment; filename="evaluator_template.py"'
+
+
+def test_工作室批量评测_透传参数与结果(monkeypatch):
+    """nodes/edges/sampleCount 原样传给 run_studio_batch_eval，结果原样返回；sampleCount 缺省为 12"""
+    calls = []
+
+    def fake_batch_eval(nodes, edges, sample_count):
+        calls.append((nodes, edges, sample_count))
+        return {"metrics": {"psnr": 20.0}, "samples": []}
+
+    monkeypatch.setattr(server, "run_studio_batch_eval", fake_batch_eval)
+    client = TestClient(server.app)
+    nodes, edges = [{"id": "n1"}], [{"from": "n1", "to": "n2"}]
+
+    resp = client.post("/real-api/studio/run-eval", json={"nodes": nodes, "edges": edges, "sampleCount": 5})
+    assert resp.status_code == 200
+    assert resp.json() == {"metrics": {"psnr": 20.0}, "samples": []}
+
+    client.post("/real-api/studio/run-eval", json={"nodes": nodes, "edges": edges})
+    assert calls == [(nodes, edges, 5), (nodes, edges, 12)]
+
+
+def test_工作室批量评测_异常转为400(monkeypatch):
+    """run_studio_batch_eval 抛出任何异常都转成 400，detail 为异常消息"""
+
+    def boom(nodes, edges, sample_count):
+        raise ValueError("流程图缺少输出节点")
+
+    monkeypatch.setattr(server, "run_studio_batch_eval", boom)
+    resp = TestClient(server.app).post("/real-api/studio/run-eval", json={"nodes": [], "edges": []})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "流程图缺少输出节点"
