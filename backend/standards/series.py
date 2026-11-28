@@ -64,6 +64,7 @@ SERVER_FAULT = Standard(
     evaluator="server_fault_std.evaluate",
     group_label="按故障类型",
     panels=(
+        Panel("baselines", "参照基线（全判正常 / 静态阈值告警，同一测试集、同一口径）", "table", "vizServerFault.baselines"),
         Panel("cases", "典型样本：Ground Truth vs 算法预测", "series-window", "vizServerFault.cases", exposes_test_data=True),
         Panel("onset_aligned", "故障起点对齐曲线", "line", "vizServerFault.onsetAligned"),
         Panel("threshold_sweep", "阈值扫描（逐分钟故障概率）", "line", "vizServerFault.thresholdCurve"),

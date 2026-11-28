@@ -276,6 +276,49 @@ METRICS = [
 ]
 
 
+# 参照基线：不训练、只看当前分钟（天然满足因果性），用来判断算法是否比「什么都不报」和运维常用的静态阈值告警更有用。
+# 阈值取常见监控告警默认值，不在测试集上调参。
+RULE_THRESHOLDS = {"cpu_pct": 90.0, "cpu_temp_c": 80.0, "mem_pct": 90.0, "gpu_temp_c": 85.0, "gpu_mem_pct": 90.0}
+RULE_CAPACITY = 0.9  # 磁盘 IO / 网络吞吐达到机器规格上限的 90%
+
+
+def threshold_rule(raw: np.ndarray, specs: list[dict]) -> np.ndarray:
+    """静态阈值规则基线：任一通道超过阈值的分钟判为故障，返回 [N, 60] 的 0/1 故障概率"""
+    hit = np.zeros(raw.shape[:2], dtype=bool)
+    for c, th in RULE_THRESHOLDS.items():
+        hit |= raw[:, :, CHANNELS.index(c)] >= th
+    for c, key in (("disk_io_mbps", "disk_max_mbps"), ("net_mbps", "net_max_mbps")):
+        cap = np.array([float(s.get(key) or DEFAULT_SPEC[key]) for s in specs])[:, None]
+        hit |= raw[:, :, CHANNELS.index(c)] >= RULE_CAPACITY * cap
+    return hit.astype(np.float64)
+
+
+def detection_metrics(P: np.ndarray, Y: np.ndarray, S: np.ndarray | None = None) -> tuple[dict[str, float], list[int], int]:
+    """逐分钟 F1、事件检出率、正常窗口误报率、平均检测时延；同时返回各事件时延与事件数（画时延分布用）"""
+    is_fault = Y > 0
+    flag = P >= 0.5
+    _, _, fault_f1 = _prf(flag, is_fault)
+    delays, n_events, detected = [], 0, 0
+    for i in range(len(Y)):
+        faults = np.where(Y[i] > 0)[0]
+        if len(faults) == 0 or faults[0] == 0:
+            continue
+        n_events += 1
+        hit = np.where(flag[i, int(faults[0]) : int(faults[-1]) + 1])[0]
+        if len(hit):
+            detected += 1
+            delays.append(int(hit[0]))
+    normals = [i for i in range(len(Y)) if not np.any(Y[i] > 0)]
+    false_alarm = sum(1 for i in normals if run_label(S[i] if S is not None else None, P[i]) > 0) / max(1, len(normals))
+    metrics = {
+        "fault_f1": round(fault_f1 * 100, 2),
+        "event_recall": round(detected / max(1, n_events) * 100, 2),
+        "false_alarm_rate": round(false_alarm * 100, 2),
+        "detect_delay_min": round(float(np.mean(delays)) if delays else 0.0, 2),
+    }
+    return metrics, delays, n_events
+
+
 CAUSAL_CUTS = (15, 30, 45)
 CAUSAL_TOL = 1e-3
 
@@ -333,7 +376,7 @@ def evaluate(
 
     is_fault = Y > 0
     flag = P >= 0.5
-    _, _, fault_f1 = _prf(flag, is_fault)
+    det_metrics, delays, n_events = detection_metrics(P, Y, S)
     fault_auc = _auc(P.ravel(), is_fault.ravel().astype(np.float64))
 
     present = sorted(set(Y.ravel().tolist()))
@@ -349,34 +392,12 @@ def evaluate(
             item["stateF1"] = round(f1c * 100, 2)
         per_class.append(item)
 
-    delays, n_events, detected = [], 0, 0
-    win_true = [int(np.any(y > 0)) for y in Y]
-    for i in range(len(Y)):
-        faults = np.where(Y[i] > 0)[0]
-        if len(faults) == 0 or faults[0] == 0:
-            continue
-        n_events += 1
-        onset = int(faults[0])
-        end = int(faults[-1])
-        hit = np.where(flag[i, onset : end + 1])[0]
-        if len(hit):
-            detected += 1
-            delays.append(int(hit[0]))
-    win_pred = [run_label(S[i] if S is not None else None, P[i]) > 0 for i in range(len(Y))]
-    normals = [i for i in range(len(Y)) if not win_true[i]]
-    false_alarm = sum(1 for i in normals if win_pred[i]) / max(1, len(normals))
-
     warn_auc = None
     if W is not None:
         mask = Y == 0
         warn_auc = _auc(W[mask], WG[mask])
 
-    metrics: dict[str, float] = {
-        "fault_f1": round(fault_f1 * 100, 2),
-        "event_recall": round(detected / max(1, n_events) * 100, 2),
-        "false_alarm_rate": round(false_alarm * 100, 2),
-        "detect_delay_min": round(float(np.mean(delays)) if delays else 0.0, 2),
-    }
+    metrics: dict[str, float] = dict(det_metrics)
     if fault_auc is not None:
         metrics["fault_auc"] = round(fault_auc * 100, 2)
     if S is not None:
@@ -454,6 +475,10 @@ def evaluate(
             "states": STATES,
             "channels": CHANNELS,
             "capabilities": {"state": S is not None, "warn": W is not None},
+            "baselines": [
+                {"key": "all_normal", "name": "全判正常（不报警）", "metrics": detection_metrics(np.zeros_like(P), Y)[0]},
+                {"key": "threshold", "name": "静态阈值告警", "metrics": detection_metrics(threshold_rule(RAW, specs), Y)[0]},
+            ],
             "history": history or [],
             "thresholdCurve": threshold_curve,
             "delayCdf": delay_cdf,

@@ -72,22 +72,43 @@ function downloadResult() {
 
 const primaryMetric = computed(() => primary.value ?? bench.value?.metrics[0])
 const secondaryMetrics = computed(() => (bench.value?.metrics ?? []).filter((m) => m.key !== primaryMetric.value?.key))
-const pfBaselines = computed(() => run.value?.vizPowerForecast?.baselines ?? [])
+/**
+ * 参照基线（不训练的对照方法），统一为 { name, value, comparable }：
+ * 功率预测给出考核准确率；服务器故障检测给出与算法相同口径的检测指标，取主指标对应的值。
+ * comparable 为 true 时 value 与主指标同口径，可以算差值。
+ */
+const baselines = computed(() => {
+  const pk = primaryMetric.value?.key
+  const pf = run.value?.vizPowerForecast?.baselines
+  if (pf?.length) return pf.map((b) => ({ key: b.key, name: b.name, value: b.accuracy, unit: '%', comparable: pk === 'accuracy_rate' }))
+  const sf = run.value?.vizServerFault?.baselines
+  if (sf?.length && pk) {
+    return sf
+      .filter((b) => Number.isFinite(b.metrics?.[pk]))
+      .map((b) => ({ key: b.key, name: b.name, value: b.metrics[pk], unit: primaryMetric.value?.unit ?? '', comparable: true }))
+  }
+  return []
+})
 /** 基线口径说明（原 PfEvalViz「参照基线」卡片中的说明，合并到评测结果卡后保留） */
 const baselineNote = computed(() => {
+  if (!baselines.value.length) return ''
+  if (run.value?.vizServerFault?.baselines?.length) {
+    return '同一测试集、同一口径。基线不训练、只看当前分钟：全判正常即从不报警；静态阈值告警在任一通道达到常见告警阈值（CPU / 内存 / 显存 ≥ 90%，CPU 温度 ≥ 80℃，GPU 温度 ≥ 85℃，磁盘 IO / 网络 ≥ 规格上限 90%）的分钟报警，阈值未在测试集上调参。'
+  }
   const h = run.value?.vizPowerForecast?.solarEvalHours
-  if (!pfBaselines.value.length) return ''
   const hours = h ? `风电全天、光伏 ${h[0]}:00–${h[1]}:00` : '全天'
   const n = run.value?.vizPowerForecast?.evalHours
   return `同一测试集、同一考核口径（${hours}${n ? `，共 ${n.toLocaleString()} 个预测小时` : ''}）。基线不训练：持续法直接用前一天曲线，NWP + 名义曲线把 NWP 预报代入通用风机功率曲线 / 光伏标准条件效率。`
 })
+/** 主指标相对最佳基线的改进量（百分点，正数 = 优于基线，已按指标方向换算）；只对百分比指标计算 */
 const baselineDelta = computed(() => {
-  if (!pfBaselines.value.length || primaryMetric.value?.key !== 'accuracy_rate') return null
-  const val = run.value?.metrics?.accuracy_rate
+  const m = primaryMetric.value
+  if (!m || m.unit !== '%') return null
+  const val = run.value?.metrics?.[m.key]
   if (typeof val !== 'number' || !Number.isFinite(val)) return null
-  const accs = pfBaselines.value.map((b) => b.accuracy).filter((v) => Number.isFinite(v))
-  if (!accs.length) return null
-  return val - Math.max(...accs)
+  const vals = baselines.value.filter((b) => b.comparable && Number.isFinite(b.value)).map((b) => b.value)
+  if (!vals.length) return null
+  return m.higherIsBetter ? val - Math.max(...vals) : Math.min(...vals) - val
 })
 
 const isActive = computed(() => !!run.value && (run.value.status === 'queued' || run.value.status === 'running'))
@@ -244,7 +265,7 @@ async function rerun() {
             <p class="mt-2 text-3xl font-semibold tracking-tight tabular-nums text-gray-900 sm:text-4xl dark:text-white">
               {{ fmtMetric(run.metrics[primaryMetric.key], primaryMetric.unit) }}<span v-if="primaryMetric.unit" class="ml-1 text-base font-normal text-gray-400">{{ primaryMetric.unit }}</span>
             </p>
-            <div v-if="pfBaselines.length" class="mt-4 space-y-1.5 border-t border-gray-100 pt-3 text-xs dark:border-gray-800">
+            <div v-if="baselines.length" class="mt-4 space-y-1.5 border-t border-gray-100 pt-3 text-xs dark:border-gray-800">
               <p
                 v-if="baselineDelta !== null"
                 class="font-medium"
@@ -257,13 +278,13 @@ async function rerun() {
                 "
               >
                 <template v-if="Math.abs(baselineDelta) < 0.05">与最佳基线持平</template>
-                <template v-else-if="baselineDelta > 0">高出最佳基线 +{{ baselineDelta.toFixed(1) }} 个百分点</template>
-                <template v-else>低于最佳基线 {{ Math.abs(baselineDelta).toFixed(1) }} 个百分点</template>
+                <template v-else-if="baselineDelta > 0">优于最佳基线 {{ baselineDelta.toFixed(1) }} 个百分点</template>
+                <template v-else>不及最佳基线 {{ Math.abs(baselineDelta).toFixed(1) }} 个百分点</template>
               </p>
               <div class="space-y-1 text-gray-500 dark:text-gray-400">
-                <div v-for="b in pfBaselines" :key="b.key" class="flex items-center justify-between gap-2">
+                <div v-for="b in baselines" :key="b.key" class="flex items-center justify-between gap-2">
                   <span class="truncate">{{ b.name }}</span>
-                  <span class="mono shrink-0 text-gray-700 dark:text-gray-300">{{ b.accuracy }}%</span>
+                  <span class="mono shrink-0 text-gray-700 dark:text-gray-300">{{ fmtMetric(b.value, b.unit) }}{{ b.unit === '%' ? '%' : b.unit ? ` ${b.unit}` : '' }}</span>
                 </div>
               </div>
               <p v-if="baselineNote" class="text-[11px] leading-relaxed text-gray-500 dark:text-gray-400">{{ baselineNote }}</p>
