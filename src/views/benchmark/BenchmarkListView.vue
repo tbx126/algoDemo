@@ -172,6 +172,19 @@ function fmtScore(v: number | undefined, unit?: string): string {
       </div>
 
       <StateView :loading="loading && !data" :error="error" :empty="data && !filteredItems.length" empty-text="没有符合条件的评测基准">
+        <!-- OCR：有真实数据集与评测器，但没有可运行的内置 OCR 算法，所以没有内置基准（H9：只做前端说明） -->
+        <template v-if="q.task === 'ocr' && !q.q.trim()" #empty>
+          <p class="max-w-md px-4 text-center text-xs leading-relaxed text-gray-500 dark:text-gray-400">
+            平台已有真实 OCR 数据集 <code class="mono">Admin/sroie-ocr-dataset</code> 和真实 OCR 评测器（字符准确率 / 整行准确率 / CER），
+            但暂无内置 OCR 算法，因此没有内置评测基准。可基于该数据集新建 OCR 基准，再评测自助上传的 OCR 算法。
+          </p>
+          <RouterLink
+            v-if="can.createBenchmark"
+            to="/benchmarks/new?dataset=Admin/sroie-ocr-dataset"
+            class="btn-default mt-1 text-xs"
+          ><Plus class="size-3.5" />基于该数据集新建 OCR 基准</RouterLink>
+          <RouterLink v-else to="/datasets/Admin/sroie-ocr-dataset" class="btn-default mt-1 text-xs"><Database class="size-3.5" />查看 OCR 数据集</RouterLink>
+        </template>
         <div class="grid grid-cols-1 gap-3 xl:grid-cols-2" :class="{ 'opacity-60': loading }">
           <RouterLink
             v-for="{ b, primary, top, n } in filteredItems"
