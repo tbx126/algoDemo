@@ -56,8 +56,8 @@ IMAGE_DEHAZING = Standard(
     },
     dataset=_dataset("image-dehazing"),
     metrics=(
-        Metric("psnr", "PSNR", True, "dB", 2, primary_ok=True, desc="峰值信噪比，全部测试图片取平均"),
-        Metric("ssim", "SSIM", True, "", 4, desc="结构相似度，全部测试图片取平均"),
+        Metric("psnr", "PSNR", True, "dB", 2, primary_ok=True, desc="峰值信噪比 10·log10(1 ÷ MSE)（像素归一化到 0–1），全部测试图片取平均；与真值完全一致的图片记为上限 50 dB"),
+        Metric("ssim", "SSIM", True, "", 4, desc="结构相似度（11×11 窗口，RGB 三通道平均），取值 0–1，全部测试图片取平均"),
     ),
     evaluator=_EVALUATOR,
     group_label="按雾浓度（β）的 PSNR",
@@ -102,9 +102,9 @@ OCR = Standard(
     },
     dataset=_dataset("ocr"),
     metrics=(
-        Metric("char_acc", "字符准确率", True, "%", 2, primary_ok=True, desc="1 − CER"),
+        Metric("char_acc", "字符准确率", True, "%", 2, primary_ok=True, desc="(1 − CER) × 100%，低于 0 记为 0"),
         Metric("exact_acc", "整行准确率", True, "%", 2, desc="识别文本与真值完全一致的比例"),
-        Metric("cer", "字符错误率 CER", False, "%", 2, desc="编辑距离 ÷ 真值字符数"),
+        Metric("cer", "字符错误率 CER", False, "%", 2, desc="全部样本的编辑距离之和 ÷ 真值字符总数；识别结果比真值长很多时可超过 100%"),
     ),
     evaluator=_EVALUATOR,
     group_label="按文本类别的字符准确率",

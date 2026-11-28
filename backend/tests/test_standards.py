@@ -184,6 +184,71 @@ def test_检测评测输出真实mAP_完美预测为100(tmp_path, monkeypatch):
     assert res["metrics"] == {"map": 100.0, "map50": 100.0, "precision": 100.0, "recall": 100.0}
 
 
+# ==================== 已知答案：图像识别 / OCR / 去雾 ====================
+# 在两张图的最小测试集上真实运行 run_unified_evaluation，结果必须等于手算值。
+# 测试集：图像识别真值为 [猫, 狗]；OCR 真值为 ["ABC", "XYZ"]；去雾真值为纯灰 128。
+
+
+def _run_with_outputs(tmp_path, monkeypatch, task: str, outputs: list[dict]) -> dict:
+    """按调用顺序为两张图返回给定的算法输出，返回评测指标"""
+    _write_dataset(tmp_path, task)
+    monkeypatch.setattr(custom_registry, "_resolve_dataset_test_dir", lambda dataset_id: (tmp_path, "/files"))
+    monkeypatch.setattr(custom_registry, "hardware_label", lambda: "test-hw")
+    it = iter(outputs)
+    monkeypatch.setattr(custom_registry, "_run_any_algo_on_bytes", lambda *a, **k: {**next(it), "latencyMs": 1.0})
+    bench = {"id": f"t-{task}", "task": task, "datasetId": "Admin/test", "metrics": []}
+    return custom_registry.run_unified_evaluation("Org/algo", "v1.0.0", bench, {})["metrics"]
+
+
+def _cls(label: str) -> dict:
+    return {"classification": [{"label": label, "score": 0.9}]}
+
+
+@pytest.mark.parametrize(
+    "preds, expected",
+    [
+        (["猫", "狗"], {"top1": 100.0, "f1": 100.0, "precision": 100.0, "recall": 100.0}),  # 全对
+        (["狗", "猫"], {"top1": 0.0, "f1": 0.0, "precision": 0.0, "recall": 0.0}),  # 全错
+        # 常数预测「猫」：猫 P=0.5 R=1 F1=2/3；狗 P=R=F1=0 → 宏平均 P=25、R=50、F1=33.33
+        (["猫", "猫"], {"top1": 50.0, "f1": 33.33, "precision": 25.0, "recall": 50.0}),
+    ],
+    ids=["全对", "全错", "常数预测"],
+)
+def test_图像识别指标已知答案(tmp_path, monkeypatch, preds, expected):
+    assert _run_with_outputs(tmp_path, monkeypatch, "image-classification", [_cls(p) for p in preds]) == expected
+
+
+@pytest.mark.parametrize(
+    "preds, expected",
+    [
+        (["ABC", "XYZ"], {"char_acc": 100.0, "exact_acc": 100.0, "cer": 0.0}),  # 全对
+        (["", ""], {"char_acc": 0.0, "exact_acc": 0.0, "cer": 100.0}),  # 全空：6 个字符全部删除
+        (["ABD", "XYZ"], {"char_acc": 83.33, "exact_acc": 50.0, "cer": 16.67}),  # 错 1 个字符：1 / 6
+        # 多识别出 12 个字符：CER = 12 / 6 = 200%，字符准确率截断为 0
+        (["ABC" + "X" * 6, "XYZ" + "X" * 6], {"char_acc": 0.0, "exact_acc": 0.0, "cer": 200.0}),
+    ],
+    ids=["全对", "全空", "错一个字符", "过长输出"],
+)
+def test_OCR指标已知答案(tmp_path, monkeypatch, preds, expected):
+    assert _run_with_outputs(tmp_path, monkeypatch, "ocr", [{"text": p} for p in preds]) == expected
+
+
+def _gray_url(level: int) -> dict:
+    return {"outputImage": "data:image/png;base64," + base64.b64encode(_png((level, level, level))).decode()}
+
+
+def test_去雾指标已知答案_完美复原为PSNR上限50与SSIM为1(tmp_path, monkeypatch):
+    m = _run_with_outputs(tmp_path, monkeypatch, "image-dehazing", [_gray_url(128), _gray_url(128)])
+    assert m == {"psnr": 50.0, "ssim": 1.0}
+
+
+def test_去雾指标已知答案_整体偏差两个灰度级(tmp_path, monkeypatch):
+    """输出 126、真值 128：MSE = (2/255)²，PSNR = 20·log10(255/2) ≈ 42.11 dB"""
+    m = _run_with_outputs(tmp_path, monkeypatch, "image-dehazing", [_gray_url(126), _gray_url(126)])
+    assert m["psnr"] == 42.11
+    assert 0.99 < m["ssim"] < 1.0
+
+
 # ==================== 目录接口 ====================
 
 
