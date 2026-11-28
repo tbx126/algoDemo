@@ -8,6 +8,7 @@ import { useSession } from '@/stores/session'
 import { toast } from '@/stores/toast'
 import { BUILTIN_TASKS, TASKS, latencyLabel } from '@/utils/meta'
 import { STD_SERIES_EVALUATORS } from '@/mock/evaluators'
+import { PLANNED_STANDARDS } from '@/utils/plannedStandards'
 import type { MetricDef } from '@/types'
 import StateView from '@/components/ui/StateView.vue'
 import FakeUpload from '@/components/ui/FakeUpload.vue'
@@ -19,6 +20,13 @@ const { data: dsList } = useAsync(() => listDatasets({ pageSize: 999 }))
 const { data: evList } = useAsync(() => listEvaluators())
 
 const PRESETS: Record<string, MetricDef[]> = {
+  // 未接入真实评测器的任务：按前端规划标准预填指标（见 src/utils/plannedStandards.ts）
+  ...Object.fromEntries(
+    Object.entries(PLANNED_STANDARDS).map(([task, s]) => [
+      task,
+      s!.metrics.map((m) => ({ key: m.key, label: m.label, higherIsBetter: m.higher_is_better, unit: m.unit, primary: m.primary_ok || undefined })),
+    ]),
+  ),
   ...Object.fromEntries(STD_SERIES_EVALUATORS.map((e) => [e.task, e.supportedMetrics.map((m) => ({ ...m }))])),
   'image-classification': [
     { key: 'top1', label: '准确率', higherIsBetter: true, unit: '%', primary: true },
@@ -65,6 +73,7 @@ const f = reactive({
 })
 const ds = computed(() => dsList.value?.items.find((d) => d.id === f.datasetId))
 const matchedEvaluators = computed(() => (evList.value ?? []).filter((e) => !ds.value || e.task === ds.value.task))
+const plannedStd = computed(() => (ds.value ? (PLANNED_STANDARDS[ds.value.task] ?? null) : null))
 const selectedEvaluator = computed(() => (evList.value ?? []).find((e) => e.id === f.evaluatorId))
 const builtin = computed(() => !!ds.value && BUILTIN_TASKS.includes(ds.value.task))
 watch(
@@ -211,6 +220,9 @@ function fillExample() {
             <FakeUpload v-model="f.script" accept=".py" label="上传自定义评测器脚本 (evaluator.py)" hint="上传后由后端真实加载执行评测" />
           </div>
           <p class="hint">将使用 <code class="mono">{{ evaluator.name }}@{{ evaluator.version }}</code></p>
+          <p v-if="plannedStd && !(f.evaluatorKind === 'custom' && f.script)" class="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+            {{ TASKS[ds.task].label }}的内置评测器尚未接入真实后端：上传自定义评测器脚本时由后端真实执行，否则评测结果为前端模拟。指标按规划标准预填，口径见基准的「评测规则」页。
+          </p>
         </div>
 
         <div v-if="ds">

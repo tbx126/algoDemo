@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { PLANNED_STANDARDS } from '@/utils/plannedStandards'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowDown, ArrowUp, Cpu, Database, FlaskConical, Lock, Pencil, Save, Scale, Trophy, X, Table2, ChartScatter } from 'lucide-vue-next'
@@ -28,10 +29,15 @@ const { data: runs } = useAsync(() => listEvals({ benchmarkId: id.value }))
 const { data: ev } = useAsync(async () => (b.value ? getEvaluator(b.value.evaluator).catch(() => null) : null), [b])
 const { data: std, loading: stdLoading, error: stdError, reload: reloadStd } = useAsync(async () => (b.value ? getStandard(b.value.task) : null), [b])
 
+/** 后端没有该任务的标准（404）时，退回前端规划说明（未接入真实评测器，页面上明确标注） */
+const plannedStd = computed(() => (b.value && !std.value && !stdLoading.value && !stdError.value ? (PLANNED_STANDARDS[b.value.task] ?? null) : null))
+const shownStd = computed(() => std.value ?? plannedStd.value)
+
 const stdMetricMap = computed(() => {
   const map = new Map<string, StandardMetric>()
-  if (!std.value) return map
-  for (const m of [...(std.value.platformMetrics ?? []), ...(std.value.metrics ?? [])]) {
+  const s = shownStd.value
+  if (!s) return map
+  for (const m of [...(s.platformMetrics ?? []), ...(s.metrics ?? [])]) {
     map.set(m.key, m)
     for (const alias of Object.keys(m.aliases ?? {})) map.set(alias, m)
   }
@@ -309,14 +315,15 @@ const scatterPts = computed(() =>
           <div class="card min-w-0 space-y-4 p-5 text-sm">
             <div class="flex flex-wrap items-center gap-2">
               <h2 class="section-title">评测标准</h2>
-              <template v-if="std">
-                <span class="font-medium text-gray-800 dark:text-gray-200">{{ std.title }}</span>
-                <span class="chip mono">v{{ std.version.replace(/^v/, '') }}</span>
+              <template v-if="shownStd">
+                <span class="font-medium text-gray-800 dark:text-gray-200">{{ shownStd.title }}</span>
+                <span class="chip mono">v{{ shownStd.version.replace(/^v/, '') }}</span>
+                <span v-if="plannedStd" class="chip border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">规划标准 · 未接入真实评测器</span>
               </template>
             </div>
 
-            <template v-if="std">
-              <p class="text-gray-600 dark:text-gray-400">{{ std.summary }}</p>
+            <template v-if="shownStd">
+              <p class="text-gray-600 dark:text-gray-400">{{ shownStd.summary }}</p>
 
               <div class="grid gap-5 border-t border-gray-100 pt-4 md:grid-cols-2 dark:border-gray-800">
                 <!-- 算法需要提供 -->
@@ -324,18 +331,18 @@ const scatterPts = computed(() =>
                   <h3 class="text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">算法需要提供</h3>
                   <div>
                     <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">入口签名</div>
-                    <code class="mono block max-w-full rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs wrap-break-word whitespace-pre-wrap text-gray-800 dark:bg-gray-800 dark:text-gray-200">{{ std.interface.entry }}</code>
+                    <code class="mono block max-w-full rounded-lg bg-gray-50 px-2.5 py-1.5 text-xs wrap-break-word whitespace-pre-wrap text-gray-800 dark:bg-gray-800 dark:text-gray-200">{{ shownStd.interface.entry }}</code>
                   </div>
-                  <div v-if="std.interface.channels?.length">
-                    <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">输入通道（{{ std.interface.channels.length }} 维）</div>
+                  <div v-if="shownStd.interface.channels?.length">
+                    <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">输入通道（{{ shownStd.interface.channels.length }} 维）</div>
                     <div class="flex flex-wrap gap-1">
-                      <code v-for="ch in std.interface.channels" :key="ch" class="chip mono">{{ ch }}</code>
+                      <code v-for="ch in shownStd.interface.channels" :key="ch" class="chip mono">{{ ch }}</code>
                     </div>
                   </div>
                   <div>
                     <div class="mb-1 text-xs text-gray-500 dark:text-gray-400">输出字段</div>
                     <ul class="space-y-1.5">
-                      <li v-for="(out, name) in std.interface.outputs" :key="name" class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
+                      <li v-for="(out, name) in shownStd.interface.outputs" :key="name" class="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
                         <code class="mono font-medium text-gray-900 dark:text-white">{{ name }}</code>
                         <span v-if="out.shape" class="mono text-gray-500 dark:text-gray-400">{{ out.shape }}</span>
                         <span
@@ -351,17 +358,17 @@ const scatterPts = computed(() =>
                     <div class="flex flex-wrap gap-1.5 text-xs">
                       <span class="chip"><code class="mono">algo.yaml</code></span>
                       <span class="chip">
-                        <template v-if="std.interface.style === 'per_sample'"><code class="mono">predictor.py</code>（实现入口）</template>
+                        <template v-if="shownStd.interface.style === 'per_sample'"><code class="mono">predictor.py</code>（实现入口）</template>
                         <template v-else>入口文件（实现 <code class="mono">predict_batch</code>）</template>
                       </span>
                       <span class="chip"><code class="mono">weights/</code>（可选）</span>
                     </div>
                   </div>
                   <div
-                    v-if="!std.self_service && std.notes?.length"
+                    v-if="!shownStd.self_service && shownStd.notes?.length"
                     class="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-300"
                   >
-                    <p v-for="(note, i) in std.notes" :key="i">{{ note }}</p>
+                    <p v-for="(note, i) in shownStd.notes" :key="i">{{ note }}</p>
                   </div>
                 </div>
 
@@ -370,18 +377,18 @@ const scatterPts = computed(() =>
                   <h3 class="text-xs font-semibold tracking-wide text-gray-500 uppercase dark:text-gray-400">数据集格式</h3>
                   <div class="flex flex-wrap items-center gap-2 text-xs">
                     <span class="text-gray-500 dark:text-gray-400">数据目录</span>
-                    <code class="chip mono">{{ std.dataset.data_dir }}/</code>
+                    <code class="chip mono">{{ shownStd.dataset.data_dir }}/</code>
                   </div>
                   <div>
                     <div class="mb-1 text-xs text-gray-500 dark:text-gray-400"><code class="mono">labels.csv</code> 必需列</div>
                     <div class="flex flex-wrap gap-1">
-                      <code v-for="col in std.dataset.label_columns" :key="col" class="chip mono">{{ col }}</code>
+                      <code v-for="col in shownStd.dataset.label_columns" :key="col" class="chip mono">{{ col }}</code>
                     </div>
                   </div>
-                  <div v-if="std.dataset.meta_required?.length">
+                  <div v-if="shownStd.dataset.meta_required?.length">
                     <div class="mb-1 text-xs text-gray-500 dark:text-gray-400"><code class="mono">meta.json</code> 必需字段</div>
                     <div class="flex flex-wrap gap-1">
-                      <code v-for="field in std.dataset.meta_required" :key="field" class="chip mono">{{ field }}</code>
+                      <code v-for="field in shownStd.dataset.meta_required" :key="field" class="chip mono">{{ field }}</code>
                     </div>
                   </div>
                 </div>
@@ -392,7 +399,7 @@ const scatterPts = computed(() =>
               {{ stdError.message }}，暂时无法显示评测标准。
               <button type="button" class="btn-default px-2 py-0.5 text-xs" @click="reloadStd">重试</button>
             </p>
-            <p v-else class="text-gray-500 dark:text-gray-400">该任务类型尚未定义评测标准，当前基准为前端模拟。</p>
+            <p v-else class="text-gray-500 dark:text-gray-400">该任务类型尚未定义评测标准；基准未上传自定义评测器脚本时，评测结果为前端模拟。</p>
           </div>
 
           <div class="grid gap-6 lg:grid-cols-2">
@@ -429,7 +436,7 @@ const scatterPts = computed(() =>
               <ol v-if="isSeriesTask(b.task)" class="list-inside list-decimal space-y-1.5 text-gray-600 dark:text-gray-400">
                 <li>评测器读取 <code class="mono">{{ b.datasetId }}@{{ b.datasetVersion }}</code> 测试集 <code class="mono">series/</code> 下的全部时序窗口（labels.csv 真值留在评测器内）。</li>
                 <li>按标准接口调用算法 <code class="mono">predict_batch(输入窗口, 场站 / 机器规格)</code>，算法只拿到输入，拿不到真值。</li>
-                <li>评测器 <code class="mono">{{ b.evaluator }}@{{ b.evaluatorVersion }}</code> 校验输出形状后计算指标<template v-if="b.task === 'server-fault'">，并做因果性检查（改动未来数据不得影响过去的输出）</template><template v-else>，并给出持续法与 NWP 名义曲线两个参照基线</template>。</li>
+                <li>评测器 <code class="mono">{{ b.evaluator }}@{{ b.evaluatorVersion }}</code> 校验输出形状后计算指标<template v-if="b.task === 'server-fault'">，并做因果性检查（改动未来数据不得影响过去的输出），同时给出全判正常与静态阈值告警两个参照基线</template><template v-else>，并给出持续法与 NWP 名义曲线两个参照基线</template>。</li>
                 <li>记录代码与权重摘要、参数、硬件与实测耗时，保证可复现。</li>
               </ol>
               <ol v-else class="list-inside list-decimal space-y-1.5 text-gray-600 dark:text-gray-400">
