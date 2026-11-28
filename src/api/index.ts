@@ -344,9 +344,22 @@ function applyRealBootstrap(payload: {
   if (payload.warmContainers) realWarmContainers = payload.warmContainers
 }
 
+/** 强制同步的最短间隔：同一页面里多个接口（如评测基准列表的每个排行榜）同时要求刷新时只拉一次 bootstrap */
+const FORCE_SYNC_TTL_MS = 3000
+let lastRealSyncAt = 0
+
 async function syncRealBackend(force = false): Promise<void> {
   if (realSynced && !force) return
-  if (realSyncPromise && !force) return realSyncPromise
+  if (realSynced) {
+    // 已有本地数据：先用它立即渲染，后台刷新（3 秒内不重复刷新）；轮询的页面下一次请求就会拿到新数据
+    if (!realSyncPromise && Date.now() - lastRealSyncAt >= FORCE_SYNC_TTL_MS) void fetchRealBootstrap()
+    return
+  }
+  // 首次同步：等待完成；已有同步在进行中时复用它，避免并发拉取多份 bootstrap
+  return realSyncPromise ?? fetchRealBootstrap()
+}
+
+function fetchRealBootstrap(): Promise<void> {
   realSyncPromise = (async () => {
     try {
       const resp = await fetch('/real-api/bootstrap')
@@ -363,6 +376,7 @@ async function syncRealBackend(force = false): Promise<void> {
         realSynced = true
       }
     } finally {
+      lastRealSyncAt = Date.now()
       realSyncPromise = null
     }
   })()
@@ -418,7 +432,8 @@ export function resetPrototypeData() {
   location.reload()
 }
 
-const delay = (ms = 220) => new Promise((r) => setTimeout(r, ms + Math.random() * 120))
+/** 模拟网络延迟：仅在纯前端（未连上真实后端）时使用；连上后端时已有真实网络耗时，不再叠加 */
+const delay = (ms = 220) => (realBackendAvailable ? Promise.resolve() : new Promise((r) => setTimeout(r, ms + Math.random() * 120)))
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x))
 
 export class ApiError extends Error {
