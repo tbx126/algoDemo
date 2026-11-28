@@ -56,6 +56,18 @@ def test_每个标准的声明自洽(task):
             assert p.default <= p.max
 
 
+@pytest.mark.parametrize("task", sorted(STANDARDS))
+def test_每个指标都有口径说明(task):
+    """评测规则页按指标展示口径说明；空说明会显示「—」，让用户无从知道指标怎么算。"""
+    missing = [m.key for m in STANDARDS[task].metrics if not (m.desc or "").strip()]
+    assert not missing, f"{task} 的指标缺少口径说明：{missing}"
+
+
+def test_平台性能指标都有口径说明():
+    missing = [m.key for m in PLATFORM_METRICS if not (m.desc or "").strip()]
+    assert not missing, f"平台指标缺少口径说明：{missing}"
+
+
 def test_按历史别名能找到带参数的指标定义():
     cls = get_standard("image-classification")
     assert cls.metric("top1").key == "top_k_acc"

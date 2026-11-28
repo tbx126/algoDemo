@@ -18,7 +18,7 @@
 | 服务器故障检测 | ✅ | ✅ | ✅ | ⚠️ 有指标已知答案测试；结果无参照基线 | ✅ 含因果性检查 | ✅ | 真实 |
 | 信号处理 / 优化求解 / 自定义 | ❌ | ⚠️ 仅前端 labels 规范 | ❌ | ❌ | ❌ | ❌ | 无 |
 
-共性缺口：~~前端没有页面读取 `GET /real-api/standards`~~ → B1 已在评测规则页展示算法接口、文件清单、数据集格式与指标口径；剩余缺口是标准里多数指标的口径说明为空（B6）。
+共性缺口：~~前端没有页面读取 `GET /real-api/standards`~~ → B1 已在评测规则页展示算法接口、文件清单、数据集格式与指标口径；~~多数指标口径说明为空~~ → B6 已补齐全部 6 个标准的指标口径，并修正 fault_f1 等 4 个服务器故障指标说明与代码不符之处。
 
 ## 页面体验矩阵（2026-11-28 完整扫描，1440px；— 表示本轮未查）
 
@@ -38,6 +38,7 @@
 - [x] U8 | P1 | M | src/views/eval/EvalDetailView.vue | 评测详情精简（U-b/U-c/U-d）：主指标单独突出，其余指标改为紧凑的指标表（不再一指标一卡）；参照基线并入指标区（与主指标对比）；复现信息、运行参数、耗时与显存合并为一张「运行信息」卡，运行参数默认折叠；顶层卡片数明显减少 | typecheck/build；1440/375、亮/暗截图前后对比，顶层卡片数减少、首屏可见主指标与基线对比；控制台无报错
 - [ ] U9 | P1 | M | src/views/eval/EvalListView.vue + EvalTable.vue | 评测任务列表：GPU 队列卡改为页头右侧一行状态；页头与 ResourceList 对齐；表格算法/基准列显示简称并完整 title，不再截成「Admin/新能源功率预测（LightG…」 | 截图对比
 - [x] U10 | P1 | M | src/views/benchmark/BenchmarkListView.vue | 评测基准列表向 ResourceList 看齐：左侧按任务筛选、一行标题/搜索/排序/主按钮；卡片减负（说明 1 行、chip 合并为 1 行） | 截图对比
+- [ ] U12 | P1 | S | src/views/benchmark/BenchmarkDetailView.vue、src/api/index.ts | B1 后续：getStandard 把「后端不可用 / 请求失败」与「该任务没有标准（404）」都返回 null，评测规则页对真实基准也会显示「尚未定义评测标准，当前基准为前端模拟」，与事实不符（2026-11-28 后端重启期间实测出现）。应区分：404 → 现文案；请求失败 → 「评测标准加载失败」并可重试 | 断开后端时文案正确；截图
 - [ ] U11 | P2 | S | src/views/benchmark/BenchmarkDetailView.vue | 排行榜指标列过多：默认显示主指标 + 前 3 个指标，其余通过「全部指标」开关展开 | 截图
 
 ## 标准设计（新一轮，按标准覆盖矩阵）
@@ -46,7 +47,7 @@
 - [ ] B2 | P1 | S | backend/tests | 图像识别、OCR、去雾指标的已知答案测试（完美预测满分、全错为 0 / 预期值）（D） | pytest 通过
 - [ ] B3 | P2 | S | backend/server_fault_std.py | 服务器故障检测结果加入参照基线（如「全判正常」「CPU 阈值规则」），与功率预测一致（D） | 已知答案测试 + 评测详情可见
 - [ ] B4 | P2 | M | 前端说明 | 分割 / 关键点 / 信号处理 / 优化求解：在前端给出标准说明（A/B/C），并标注「未接入真实评测」（G） | 截图
-- [ ] B6 | P1 | S | backend/standards/series.py、server_fault_std.py、power_forecast_std.py、standards/image.py | 标准指标的口径说明 desc 大多为空（功率预测 8 个指标只有考核准确率有说明，图像识别精确率/召回率等为空），评测规则页「口径说明」列显示「—」。为全部标准指标补齐 desc（含公式或口径要点），时序标准在 *_std.METRICS 中补充以保持单一来源 | test_standards 增加「每个指标都有非空 desc」断言；评测规则页无「—」
+- [x] B6 | P1 | S | backend/standards/series.py、server_fault_std.py、power_forecast_std.py、standards/image.py | 标准指标的口径说明 desc 大多为空（功率预测 8 个指标只有考核准确率有说明，图像识别精确率/召回率等为空），评测规则页「口径说明」列显示「—」。为全部标准指标补齐 desc（含公式或口径要点），时序标准在 *_std.METRICS 中补充以保持单一来源 | test_standards 增加「每个指标都有非空 desc」断言；评测规则页无「—」
 - [ ] B5 | P2 | S | 待查 | OCR 有真实数据集但评测基准列表中没有内置 OCR 基准，查清原因 | 结论记入本文件
 ## 正确性与稳定性
 
