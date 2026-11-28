@@ -52,7 +52,7 @@ async function save() {
       <div class="grid gap-3 sm:grid-cols-[1fr_160px]">
         <div>
           <label class="label" for="eb-name">显示名称</label>
-          <input id="eb-name" v-model="f.displayName" class="input" required />
+          <input id="eb-name" v-model="f.displayName" class="input" required maxlength="20" placeholder="简短即可，不必写「评测基准」" />
         </div>
         <div>
           <label class="label" for="eb-ver">测试集版本</label>
@@ -62,8 +62,8 @@ async function save() {
         </div>
       </div>
       <div>
-        <label class="label" for="eb-desc">说明</label>
-        <textarea id="eb-desc" v-model="f.description" rows="2" class="input" />
+        <label class="label" for="eb-desc">一句话说明 <span class="font-normal text-gray-400">（可选，最多 40 字）</span></label>
+        <input id="eb-desc" v-model="f.description" class="input" maxlength="40" placeholder="显示在评测基准卡片上；不填则显示数据集名称" />
       </div>
       <div>
         <p class="label">指标</p>

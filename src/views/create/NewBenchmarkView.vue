@@ -106,7 +106,10 @@ const primaryKey = computed({
   get: () => f.metrics.find((m) => m.primary)?.key ?? '',
   set: (k) => f.metrics.forEach((m) => (m.primary = m.key === k)),
 })
-const valid = computed(() => ds.value && !!ds.value.test && /^[a-z0-9][a-z0-9-]{1,48}$/.test(f.name) && f.displayName.trim() && f.metrics.length && primaryKey.value && f.metrics.every((m) => m.key && m.label) && (f.evaluatorKind === 'builtin' || f.script))
+/** 卡片标题与说明保持简短：标题不必带「评测基准」字样，说明一句话、可不填 */
+const TITLE_MAX = 20
+const DESC_MAX = 40
+const valid = computed(() => ds.value && !!ds.value.test && /^[a-z0-9][a-z0-9-]{1,48}$/.test(f.name) && f.displayName.trim() && f.displayName.trim().length <= TITLE_MAX && f.description.trim().length <= DESC_MAX && f.metrics.length && primaryKey.value && f.metrics.every((m) => m.key && m.label) && (f.evaluatorKind === 'builtin' || f.script))
 const submitting = ref(false)
 
 async function submit() {
@@ -115,8 +118,8 @@ async function submit() {
   try {
     const b = await createBenchmark({
       name: f.name,
-      displayName: f.displayName,
-      description: f.description || `${f.datasetId} ${f.datasetVersion} 测试集`,
+      displayName: f.displayName.trim(),
+      description: f.description.trim(),
       task: ds.value.task,
       datasetId: f.datasetId,
       datasetVersion: f.datasetVersion,
@@ -142,8 +145,8 @@ function fillExample() {
   f.datasetId = readyDs.id
   f.datasetVersion = readyDs.test!.versions[0].version
   f.name = `${readyDs.name.slice(0, 24)}-bench-${suffix}`
-  f.displayName = `${readyDs.name} 标准评测基准`
-  f.description = `绑定 ${readyDs.id} 测试集 ${f.datasetVersion} 的标准化真实评测基准。`
+  f.displayName = readyDs.name.slice(0, TITLE_MAX)
+  f.description = ''
   toast('已一键填充评测基准示例，可直接提交创建')
 }
 </script>
@@ -185,12 +188,14 @@ function fillExample() {
           </div>
           <div>
             <label class="label" for="b-dn">显示名称</label>
-            <input id="b-dn" v-model="f.displayName" class="input" />
+            <input id="b-dn" v-model="f.displayName" class="input" :maxlength="TITLE_MAX" placeholder="如：猫狗识别、场站功率预测" aria-describedby="b-dn-hint" />
+            <p id="b-dn-hint" class="hint">简短即可，不必写「评测基准」；最多 {{ TITLE_MAX }} 字（{{ f.displayName.trim().length }}/{{ TITLE_MAX }}）</p>
           </div>
         </div>
         <div>
-          <label class="label" for="b-desc">说明</label>
-          <textarea id="b-desc" v-model="f.description" rows="2" class="input" />
+          <label class="label" for="b-desc">一句话说明 <span class="font-normal text-gray-400">（可选）</span></label>
+          <input id="b-desc" v-model="f.description" class="input" :maxlength="DESC_MAX" placeholder="如：4,993 张真实猫狗照片" aria-describedby="b-desc-hint" />
+          <p id="b-desc-hint" class="hint">显示在评测基准卡片上；不填则显示数据集名称。数据集、评测器和指标口径会自动展示在基准详情页，不用写进说明</p>
         </div>
 
         <div v-if="ds">

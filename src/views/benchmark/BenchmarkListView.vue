@@ -65,7 +65,7 @@ const { data, loading, error } = useAsync(async () => {
   return bs.map((b, i) => ({
     b,
     primary: b.metrics.find((m) => m.primary) ?? b.metrics[0],
-    top: tops[i].slice(0, 3) as LeaderboardRow[],
+    top: tops[i].slice(0, CARD_TOP_N) as LeaderboardRow[],
     n: tops[i].length,
   }))
 })
@@ -97,6 +97,26 @@ const filteredItems = computed(() => {
     if (q.value.sort === 'entries' && b.n !== a.n) return b.n - a.n
     return b.b.createdAt.localeCompare(a.b.createdAt)
   })
+})
+
+/** 卡片里最多显示的排行榜条数：卡片高度随上榜数量变化（瀑布流） */
+const CARD_TOP_N = 5
+/** 列数随宽度变化：<640px 1 列，640–1279px 2 列，≥1280px 3 列 */
+const colCount = ref(1)
+const mqs = typeof window !== 'undefined' ? [window.matchMedia('(min-width: 640px)'), window.matchMedia('(min-width: 1280px)')] : []
+const updateCols = () => (colCount.value = 1 + mqs.filter((m) => m.matches).length)
+updateCols()
+mqs.forEach((m) => m.addEventListener('change', updateCols))
+onBeforeUnmount(() => mqs.forEach((m) => m.removeEventListener('change', updateCols)))
+/** 依次放入估计高度最小的列（基础高度 + 每条上榜一行），保持从左到右的阅读顺序 */
+const columns = computed(() => {
+  const cols = Array.from({ length: colCount.value }, () => ({ h: 0, items: [] as typeof filteredItems.value }))
+  for (const it of filteredItems.value) {
+    const target = cols.reduce((a, c) => (c.h < a.h ? c : a), cols[0])
+    target.items.push(it)
+    target.h += 4 + Math.max(1, it.top.length)
+  }
+  return cols.map((c) => c.items)
 })
 
 const activeFilters = computed(() => {
@@ -185,61 +205,55 @@ function fmtScore(v: number | undefined, unit?: string): string {
           ><Plus class="size-3.5" />基于该数据集新建 OCR 基准</RouterLink>
           <RouterLink v-else to="/datasets/Admin/sroie-ocr-dataset" class="btn-default mt-1 text-xs"><Database class="size-3.5" />查看 OCR 数据集</RouterLink>
         </template>
-        <div class="grid grid-cols-1 gap-3 xl:grid-cols-2" :class="{ 'opacity-60': loading }">
-          <RouterLink
-            v-for="{ b, primary, top, n } in filteredItems"
-            :key="b.id"
-            :to="`/benchmarks/${b.id}`"
-            class="group flex min-w-0 flex-col rounded-xl border border-gray-100 bg-gradient-to-r from-gray-50 to-white p-3 transition hover:border-gray-200 hover:shadow-sm dark:border-gray-800 dark:from-gray-900 dark:to-gray-950 dark:hover:border-gray-700"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <h2
-                class="min-w-0 truncate font-medium text-gray-800 group-hover:text-brand-600 dark:text-gray-100 dark:group-hover:text-brand-500"
-                :title="b.displayName"
-              >
-                {{ b.displayName }}
-              </h2>
-              <TaskBadge :task="b.task" class="shrink-0" />
-            </div>
-            <p class="mt-1 truncate text-xs text-gray-500 dark:text-gray-400" :title="b.description">{{ b.description }}</p>
-            <div class="mt-2 min-w-0">
-              <span
-                class="chip max-w-full min-w-0"
-                :title="`${b.datasetId} · 测试集 ${b.datasetVersion} · ${b.evaluator}@${b.evaluatorVersion}`"
+        <!-- 瀑布流：等宽列、高度随排行榜条数变化；按顺序放入当前最矮的列，阅读顺序仍是从左到右 -->
+        <div class="flex items-start gap-3" :class="{ 'opacity-60': loading }">
+          <div v-for="(col, ci) in columns" :key="ci" class="flex min-w-0 flex-1 flex-col gap-3">
+            <RouterLink
+              v-for="{ b, primary, top, n } in col"
+              :key="b.id"
+              :to="`/benchmarks/${b.id}`"
+              class="group flex min-w-0 flex-col rounded-xl border border-gray-100 bg-gradient-to-r from-gray-50 to-white p-4 transition hover:border-gray-200 hover:shadow-sm dark:border-gray-800 dark:from-gray-900 dark:to-gray-950 dark:hover:border-gray-700"
+            >
+              <div class="flex items-start justify-between gap-2">
+                <h2 class="line-clamp-2 min-w-0 font-medium text-gray-800 group-hover:text-brand-600 dark:text-gray-100 dark:group-hover:text-brand-500">
+                  {{ b.displayName }}
+                </h2>
+                <TaskBadge :task="b.task" class="shrink-0" />
+              </div>
+              <p
+                class="mt-1 flex min-w-0 items-center gap-1 text-xs text-gray-500 dark:text-gray-400"
+                :title="`${b.datasetId} · 测试集 ${b.datasetVersion} · ${b.evaluator}@${b.evaluatorVersion}${b.description ? `\n${b.description}` : ''}`"
               >
                 <Database class="size-3 shrink-0" />
-                <span class="truncate">{{ b.datasetId.split('/')[1] ?? b.datasetId }} {{ b.datasetVersion }} · <span class="mono">{{ b.evaluator }}@{{ b.evaluatorVersion }}</span></span>
-              </span>
-            </div>
-            <div class="mt-2.5 flex-1 space-y-1.5 border-t border-gray-100 pt-2.5 dark:border-gray-800">
-              <div v-if="primary" class="flex items-center justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
-                <span class="shrink-0">主指标</span>
-                <span
-                  class="flex min-w-0 items-center gap-1 font-medium text-gray-600 dark:text-gray-300"
-                  :title="`${primary.label}：${primary.higherIsBetter ? '越大越好' : '越小越好'}`"
-                >
+                <span class="truncate">{{ b.description || `${b.datasetId.split('/')[1] ?? b.datasetId} ${b.datasetVersion}` }}</span>
+              </p>
+
+              <div class="mt-3 border-t border-gray-100 pt-3 dark:border-gray-800">
+                <div v-if="primary" class="mb-2 flex items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500">
                   <span class="truncate">{{ primary.label }}</span>
-                  <span
-                    class="shrink-0 text-gray-400 dark:text-gray-500"
-                    :title="primary.higherIsBetter ? '越大越好' : '越小越好'"
-                    :aria-label="primary.higherIsBetter ? '越大越好' : '越小越好'"
-                  >{{ primary.higherIsBetter ? '↑' : '↓' }}</span>
-                  <span v-if="primary.unit" class="shrink-0 text-gray-400 dark:text-gray-500">{{ primary.unit }}</span>
+                  <span class="shrink-0">{{ primary.higherIsBetter ? '越高越好' : '越低越好' }}</span>
+                </div>
+                <p v-if="!top.length" class="py-1 text-sm text-gray-400 dark:text-gray-500">{{ can.seeOthersOnBoard ? '暂无上榜结果' : '你的算法暂未上榜' }}</p>
+                <ol v-else class="space-y-1.5">
+                  <li v-for="r in top" :key="r.run.id" class="flex items-center gap-2 text-sm">
+                    <Medal v-if="r.rank <= 3" class="size-4 shrink-0" :class="['text-amber-500', 'text-gray-400', 'text-orange-700'][r.rank - 1]" :aria-label="`第 ${r.rank} 名`" />
+                    <span v-else class="mono w-4 shrink-0 text-center text-xs text-gray-400" :aria-label="`第 ${r.rank} 名`">{{ r.rank }}</span>
+                    <span class="min-w-0 flex-1 truncate text-gray-700 dark:text-gray-200" :title="`${r.algorithm.id} ${r.run.algoVersion}`">
+                      {{ r.algorithm.name }}<span class="mono ml-1.5 text-xs text-gray-400 dark:text-gray-500">{{ r.run.algoVersion }}</span>
+                    </span>
+                    <span class="mono shrink-0 whitespace-nowrap font-medium text-gray-900 dark:text-white">{{ primary ? fmtScore(r.run.metrics[primary.key], primary.unit) : '—' }}</span>
+                  </li>
+                </ol>
+              </div>
+
+              <div class="mt-3 flex justify-between gap-2 text-xs text-gray-400 dark:text-gray-500">
+                <span class="truncate">
+                  {{ can.seeOthersOnBoard ? `${n} 个上榜` : `你有 ${n} 个上榜` }}<template v-if="n > top.length"> · 查看全部</template>
                 </span>
+                <span class="shrink-0">{{ timeAgo(b.createdAt) }}创建</span>
               </div>
-              <p v-if="!top.length" class="text-sm text-gray-400 dark:text-gray-500">{{ can.seeOthersOnBoard ? '暂无上榜结果' : '你的算法暂未上榜' }}</p>
-              <div v-for="r in top" :key="r.run.id" class="flex items-center gap-2 text-sm">
-                <Medal class="size-4 shrink-0" :class="['text-amber-500', 'text-gray-400', 'text-orange-700'][r.rank - 1]" />
-                <span class="mono min-w-0 flex-1 truncate">{{ r.algorithm.name }}<span class="text-gray-400 dark:text-gray-500"> {{ r.run.algoVersion }}</span></span>
-                <span v-if="!can.seeOthersOnBoard" class="mono shrink-0 whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">第 {{ r.rank }} 名</span>
-                <span class="mono shrink-0 whitespace-nowrap font-medium">{{ primary ? fmtScore(r.run.metrics[primary.key], primary.unit) : '—' }}</span>
-              </div>
-            </div>
-            <div class="mt-2.5 flex justify-between gap-2 text-xs text-gray-500 dark:text-gray-400">
-              <span class="truncate">{{ can.seeOthersOnBoard ? `${n} 个上榜` : `你有 ${n} 个上榜` }}</span>
-              <span class="shrink-0">{{ timeAgo(b.createdAt) }}创建</span>
-            </div>
-          </RouterLink>
+            </RouterLink>
+          </div>
         </div>
       </StateView>
     </section>

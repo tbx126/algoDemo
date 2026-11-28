@@ -845,8 +845,15 @@ export async function getLeaderboard(benchId: string): Promise<LeaderboardRow[]>
   const b = db.benchmarks.find((x) => x.id === benchId)!
   const primary = b.metrics.find((m) => m.primary)!
   const { canSeeAlgo } = useSession()
-  const rows = db.evals
-    .filter((r) => r.benchmarkId === benchId && r.isLatestValid)
+  // 每个「算法版本」只取最新一次有效结果：即使重跑或本地缓存让同一版本出现多条 isLatestValid，也不会重复上榜
+  const latest = new Map<string, EvalRun>()
+  for (const r of db.evals) {
+    if (r.benchmarkId !== benchId || !r.isLatestValid) continue
+    const k = `${r.algorithmId}@${r.algoVersion}`
+    const prev = latest.get(k)
+    if (!prev || (r.finishedAt ?? r.submittedAt) > (prev.finishedAt ?? prev.submittedAt)) latest.set(k, r)
+  }
+  const rows = [...latest.values()]
     .map((run) => ({ run, algorithm: db.algorithms.find((a) => a.id === run.algorithmId)! }))
     .filter((x) => x.algorithm)
     .sort((x, y) => (primary.higherIsBetter ? 1 : -1) * ((y.run.metrics[primary.key] ?? 0) - (x.run.metrics[primary.key] ?? 0)))

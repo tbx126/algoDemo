@@ -7,7 +7,7 @@ import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
 import { toast } from '@/stores/toast'
 import { fmtDate, fmtDuration, fmtMetric, hashStr } from '@/utils/format'
-import { algoFullLabel } from '@/utils/display'
+import { algoFullLabel, algoName } from '@/utils/display'
 import { isImageTask, latencyLabel } from '@/utils/meta'
 import { datasets } from '@/mock/datasets'
 import StateView from '@/components/ui/StateView.vue'
@@ -204,7 +204,7 @@ async function rerun() {
           </p>
           <h1 class="mt-1 flex flex-wrap items-center gap-2 text-xl font-semibold text-gray-900 dark:text-white">
             <OrgAvatar :org="run.algorithmId.split('/')[0]" :size="22" />
-            <RouterLink :to="`/algorithms/${run.algorithmId}`" class="hover:text-brand-600">{{ algoFullLabel(run.algorithmId) }}</RouterLink>
+            <RouterLink :to="`/algorithms/${run.algorithmId}`" class="hover:text-brand-600" :title="algoFullLabel(run.algorithmId)">{{ algoName(run.algorithmId) }}</RouterLink>
             <span class="mono text-gray-400">{{ run.algoVersion }}</span>
             <span class="text-gray-300">×</span>
             <RouterLink :to="`/benchmarks/${run.benchmarkId}`" class="hover:text-brand-600">{{ bench?.displayName ?? run.benchmarkId }}</RouterLink>

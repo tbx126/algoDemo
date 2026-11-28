@@ -169,7 +169,7 @@ def _benchmark_obj(meta: dict) -> dict:
         "id": b["id"],
         "name": b["id"],
         "displayName": b["displayName"],
-        "description": f"基于 {meta['id']} 测试集 v1.0（{meta['test']['files']} 个 60 分钟窗口、{meta['test']['files'] * 60:,} 个逐分钟真值），按服务器故障检测标准评估：任何符合标准的算法都可以在此评测。",
+        "description": f"{meta['test']['files']:,} 个 60 分钟遥测窗口，逐分钟判定故障",
         "task": std.TASK,
         "datasetId": meta["id"],
         "datasetVersion": "v1.0",

@@ -278,7 +278,7 @@ def build_dataset() -> dict:
             "createdAt": "2026-11-25T18:45:00+08:00",
             "benchmark": {
                 "id": "china-meteo-power-bench",
-                "displayName": "中国六大新能源基地功率预测评测基准（ERA5 + 仿真 NWP）",
+                "displayName": "六大基地功率预测（ERA5）",
             },
         },
         records,

@@ -223,8 +223,8 @@ def build_real_benchmark(meta: dict) -> dict:
     return {
         "id": "cat-dog-cls-bench",
         "name": "cat-dog-cls-bench",
-        "displayName": "猫狗图像识别评测基准",
-        "description": f"基于真实数据集 Admin/cat-dog-dataset 测试集 v1.0（{te['files']} 张真实猫狗照片），执行真实 PyTorch 推理并计算准确率与 Macro F1。",
+        "displayName": "猫狗识别",
+        "description": f"{te['files']:,} 张真实猫狗照片",
         "task": "image-classification",
         "datasetId": "Admin/cat-dog-dataset",
         "datasetVersion": "v1.0",
@@ -504,8 +504,8 @@ def build_dehaze_benchmark(dmeta: dict) -> dict:
     return {
         "id": "dehaze-bench",
         "name": "dehaze-bench",
-        "displayName": "图像去雾标准评测基准（PSNR / SSIM）",
-        "description": f"基于真实配对数据集 Admin/dehaze-dataset 测试集 v1.0（{te['files']} 对轻/中/浓雾真实场景图），逐张执行真实去雾推理并计算峰值信噪比（PSNR）与结构相似度（SSIM）。",
+        "displayName": "图像去雾",
+        "description": f"{te['files']:,} 对真实雾天 / 清晰配对图",
         "task": "image-dehazing",
         "datasetId": "Admin/dehaze-dataset",
         "datasetVersion": "v1.0",

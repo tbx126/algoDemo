@@ -164,12 +164,11 @@ def _dataset_obj(ds_id: str, d: Path) -> dict:
 
 def _benchmark_obj(meta: dict) -> dict:
     b = meta["benchmark"]
-    lo, hi = pstd.SOLAR_EVAL_HOURS.start, pstd.SOLAR_EVAL_HOURS.stop - 1
     return {
         "id": b["id"],
         "name": b["id"],
         "displayName": b["displayName"],
-        "description": f"基于 {meta['id']} 测试集 v1.0（{meta['test']['files']} 个日前预测窗口），按新能源功率预测标准评估：考核准确率按装机容量归一化，风电计全天、光伏只计 {lo}:00–{hi}:00。",
+        "description": f"{meta['test']['files']:,} 个日前预测窗口，按装机容量考核",
         "task": pstd.TASK,
         "datasetId": meta["id"],
         "datasetVersion": "v1.0",

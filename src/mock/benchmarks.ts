@@ -5,8 +5,8 @@ export const benchmarks: Benchmark[] = [
   {
     id: 'cat-dog-cls-bench',
     name: 'cat-dog-cls-bench',
-    displayName: '猫狗图像识别评测基准',
-    description: '基于 Admin/cat-dog-dataset 测试集 v1.0（2,000 张图片），评估猫狗二分类算法的准确率与 Macro F1。',
+    displayName: '猫狗识别',
+    description: '2,000 张猫狗照片',
     task: 'image-classification',
     datasetId: 'Admin/cat-dog-dataset',
     datasetVersion: 'v1.0',

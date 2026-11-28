@@ -171,7 +171,7 @@ def build_dataset() -> dict:
             "stations": {s["name"]: {"id": s["id"], "kind": s["kind"], "capacity_mw": s["capacity_mw"]} for s in STATIONS},
             "split": {"trainDays": TRAIN_DAYS, "testDays": TEST_DAYS, "lastTrainHour": last_train_hour, "firstTestHour": first_test_hour, "gapHours": first_test_hour - last_train_hour - 1},
             "createdAt": "2026-11-25T16:00:00+08:00",
-            "benchmark": {"id": "power-forecast-bench", "displayName": "新能源场站短期功率预测评测基准（仿真数据）"},
+            "benchmark": {"id": "power-forecast-bench", "displayName": "场站功率预测（仿真）"},
         },
         records,
         counts,

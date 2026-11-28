@@ -267,7 +267,7 @@ def build_dataset() -> dict:
             "machines": {s["id"]: s["spec"] for s in SERVERS + TEST_ONLY_SERVERS},
             "testOnlyMachines": [s["id"] for s in TEST_ONLY_SERVERS],
             "createdAt": "2026-11-25T01:00:00+08:00",
-            "benchmark": {"id": "server-fault-sim-bench", "displayName": "服务器运行故障检测评测基准（仿真数据）"},
+            "benchmark": {"id": "server-fault-sim-bench", "displayName": "服务器故障检测（仿真）"},
         },
         split_records,
     )
