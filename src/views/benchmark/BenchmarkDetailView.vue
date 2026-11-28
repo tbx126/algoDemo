@@ -66,6 +66,25 @@ const sortAsc = ref(false)
 const selected = ref<string[]>([])
 
 const primary = computed(() => b.value?.metrics.find((m) => m.primary))
+/** 排行榜默认只显示主指标 + 前 3 个其他指标，其余通过「全部指标」展开（避免表格横向滚动、表头截断） */
+const BOARD_DEFAULT_METRICS = 4
+const showAllMetrics = ref(false)
+const boardMetrics = computed(() => {
+  const all = b.value?.metrics ?? []
+  if (showAllMetrics.value || all.length <= BOARD_DEFAULT_METRICS) return all
+  const head = primary.value ? [primary.value] : []
+  const keep = new Set([...head, ...all.filter((m) => m !== primary.value).slice(0, BOARD_DEFAULT_METRICS - head.length)])
+  return all.filter((m) => keep.has(m))
+})
+const hiddenMetricCount = computed(() => (b.value?.metrics.length ?? 0) - boardMetrics.value.length)
+function toggleAllMetrics() {
+  showAllMetrics.value = !showAllMetrics.value
+  // 收起后若当前排序列被隐藏，恢复按主指标排序
+  if (sortKey.value && !boardMetrics.value.some((m) => m.key === sortKey.value)) {
+    sortKey.value = ''
+    sortAsc.value = false
+  }
+}
 const sorted = computed(() => {
   if (!rows.value || !b.value) return []
   const key = sortKey.value || primary.value!.key
@@ -181,7 +200,18 @@ const scatterPts = computed(() =>
       <div class="container-page pt-6">
         <!-- 排行榜 -->
         <div v-if="tab === 'board'">
-          <p class="mb-3 text-sm text-gray-500">每个“算法版本”仅取最新一次有效结果上榜。<template v-if="can.seeOthersOnBoard">勾选最多 4 个进行对比；点击列头排序。</template><template v-else>厂商账号仅显示你的算法的成绩与名次，其他厂商的结果不可见。</template></p>
+          <div class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p class="text-sm text-gray-500">每个“算法版本”仅取最新一次有效结果上榜。<template v-if="can.seeOthersOnBoard">勾选最多 4 个进行对比；点击列头排序。</template><template v-else>厂商账号仅显示你的算法的成绩与名次，其他厂商的结果不可见。</template></p>
+            <button
+              v-if="b.metrics.length > BOARD_DEFAULT_METRICS"
+              type="button"
+              class="btn-ghost ml-auto px-2 py-1 text-xs"
+              :aria-expanded="showAllMetrics"
+              @click="toggleAllMetrics"
+            >
+              {{ showAllMetrics ? '收起指标' : `全部指标（另有 ${hiddenMetricCount} 项）` }}
+            </button>
+          </div>
           <StateView :loading="!rows" :empty="rows && !rows.length" empty-text="暂无上榜结果">
             <div class="card scroll-thin overflow-x-auto">
               <table class="table-base">
@@ -192,7 +222,7 @@ const scatterPts = computed(() =>
                     <th>算法</th>
                     <th>版本</th>
                     <th
-                      v-for="m in b.metrics"
+                      v-for="m in boardMetrics"
                       :key="m.key"
                       :title="m.higherIsBetter ? '越大越好' : '越小越好'"
                       class="cursor-pointer text-right select-none hover:text-gray-900 dark:hover:text-white"
@@ -229,7 +259,7 @@ const scatterPts = computed(() =>
                     </td>
                     <td class="whitespace-nowrap"><RouterLink :to="`/evals/${r.run.id}`" class="mono text-gray-600 hover:underline dark:text-gray-400">{{ r.run.algoVersion }}</RouterLink></td>
                     <td
-                      v-for="m in b.metrics"
+                      v-for="m in boardMetrics"
                       :key="m.key"
                       class="mono text-right whitespace-nowrap"
                       :class="[
