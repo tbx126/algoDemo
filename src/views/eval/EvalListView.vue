@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Cpu, FlaskConical, Flame, Plus, Search, Snowflake, X } from 'lucide-vue-next'
+import { Cpu, Flame, Plus, Search, X } from 'lucide-vue-next'
 import { getQueueStatus, listAlgorithms, listBenchmarks, listEvals } from '@/api'
 import type { Algorithm } from '@/types'
 import { algoFullLabel } from '@/utils/display'
@@ -94,7 +94,6 @@ const tabs = [
   { k: 'failed', label: '失败' },
 ] as const
 
-const memPct = computed(() => (q.value ? (q.value.gpuMemUsed / q.value.gpuMemTotal) * 100 : 0))
 const algoMap = computed(() => new Map((algos.value?.items ?? []).map((a) => [a.id, a])))
 const benchMap = computed(() => new Map((benchmarks.value ?? []).map((b) => [b.id, b])))
 const hasFilters = computed(() => Boolean(bench.value || algo.value || keyword.value.trim()))
@@ -133,48 +132,42 @@ function clearFilters() {
 </script>
 
 <template>
-  <div class="container-page pt-8">
-    <div class="mb-6 flex flex-wrap items-end gap-4">
-      <div>
-        <h1 class="flex items-center gap-2 text-2xl font-semibold text-gray-900 dark:text-white"><FlaskConical class="size-6 text-brand-600" />评测任务</h1>
-        <p class="mt-1 text-sm text-gray-500">评测任务串行执行，按 algo.yaml 声明的显存做准入；在线推理优先于未开始的评测。</p>
-      </div>
+  <div class="container-page pt-6">
+    <div class="mb-3 flex flex-wrap items-center gap-3">
+      <h1 class="text-xl font-semibold text-gray-900 dark:text-white">评测任务</h1>
+      <span class="text-gray-400">{{ runs ? filteredRuns.length : '…' }}</span>
       <RouterLink v-if="can.runEval" to="/evals/new" class="btn-primary ml-auto"><Plus class="size-4" />发起评测</RouterLink>
     </div>
 
-    <!-- 调度器状态 -->
-    <div v-if="q" class="card mb-6 grid gap-5 p-4 md:grid-cols-[1.4fr_1fr_1.6fr]">
-      <div>
-        <p class="mb-1.5 flex items-center gap-1.5 text-xs text-gray-500"><Cpu class="size-3.5" />{{ q.gpuName }} · 显存</p>
-        <div class="flex items-baseline gap-1">
-          <span class="text-2xl font-semibold text-gray-900 dark:text-white">{{ q.gpuMemUsed.toFixed(1) }}</span>
-          <span class="text-sm text-gray-500">/ {{ q.gpuMemTotal }} GB</span>
-        </div>
-        <div class="mt-2 h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
-          <div class="h-full rounded-full bg-brand-500" :style="{ width: memPct + '%' }" />
-        </div>
-      </div>
-      <div class="flex gap-6">
-        <div>
-          <p class="text-xs text-gray-500">运行中</p>
-          <p class="text-2xl font-semibold text-gray-900 dark:text-white">{{ q.running }}</p>
-        </div>
-        <div>
-          <p class="text-xs text-gray-500">排队中</p>
-          <p class="text-2xl font-semibold text-gray-900 dark:text-white">{{ q.queued }}</p>
-        </div>
-      </div>
-      <div>
-        <p class="mb-1.5 text-xs text-gray-500">推理容器（空闲 5 分钟自动回收）</p>
-        <div class="space-y-1">
-          <div v-for="w in q.warmContainers" :key="w.algorithmId" class="flex items-center gap-2 text-xs">
-            <Flame class="size-3.5 text-orange-500" />
-            <RouterLink :to="`/algorithms/${w.algorithmId}`" class="truncate hover:underline">{{ algoFullLabel(w.algorithmId) }}</RouterLink>
-            <span class="ml-auto shrink-0 text-gray-500">{{ w.memGB }} GB · 空闲 {{ Math.floor(w.idleSec / 60) }}m{{ w.idleSec % 60 }}s</span>
+    <!-- 调度器紧凑状态条 -->
+    <div
+      v-if="q"
+      class="mb-4 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-gray-500 dark:text-gray-400"
+    >
+      <span class="inline-flex items-center gap-1.5 text-gray-600 dark:text-gray-300">
+        <Cpu class="size-3.5 text-gray-400" aria-hidden="true" />
+        <span>{{ q.gpuName }}</span>
+      </span>
+      <span aria-hidden="true" class="text-gray-300 dark:text-gray-700">·</span>
+      <span>显存 <span class="mono text-gray-700 dark:text-gray-200">{{ q.gpuMemUsed.toFixed(1) }} / {{ q.gpuMemTotal }} GB</span></span>
+      <span aria-hidden="true" class="text-gray-300 dark:text-gray-700">·</span>
+      <span class="chip">运行中 <span class="mono font-medium text-gray-800 dark:text-gray-100">{{ q.running }}</span></span>
+      <span class="chip">排队中 <span class="mono font-medium text-gray-800 dark:text-gray-100">{{ q.queued }}</span></span>
+      <details class="relative sm:ml-auto">
+        <summary class="inline-flex cursor-pointer list-none items-center gap-1 rounded px-1 py-0.5 hover:text-gray-700 dark:hover:text-gray-200">
+          <Flame v-if="q.warmContainers.length" class="size-3.5 text-orange-500" aria-hidden="true" />
+          {{ q.warmContainers.length ? `推理容器 ${q.warmContainers.length}` : '无预热容器' }} · 调度说明
+        </summary>
+        <div class="card absolute left-0 z-20 sm:right-0 sm:left-auto mt-1.5 w-72 max-w-[calc(100vw-2rem)] space-y-1.5 p-3 text-xs">
+          <div v-for="w in q.warmContainers" :key="w.algorithmId" class="flex items-center gap-2">
+            <RouterLink :to="`/algorithms/${w.algorithmId}`" class="truncate text-gray-700 hover:text-brand-600 dark:text-gray-200 dark:hover:text-brand-400">{{ algoFullLabel(w.algorithmId) }}</RouterLink>
+            <span class="mono ml-auto shrink-0 text-gray-500 dark:text-gray-400">{{ w.memGB }} GB · 空闲 {{ Math.floor(w.idleSec / 60) }}m{{ w.idleSec % 60 }}s</span>
           </div>
-          <p v-if="!q.warmContainers.length" class="flex items-center gap-1 text-xs text-gray-400"><Snowflake class="size-3.5" />无预热容器</p>
+          <p class="text-gray-500 dark:text-gray-400" :class="q.warmContainers.length ? 'border-t border-gray-100 pt-1.5 dark:border-gray-800' : ''">
+            评测任务串行执行，按 algo.yaml 声明的显存做准入；在线推理优先于未开始的评测。推理容器空闲 5 分钟自动回收。
+          </p>
         </div>
-      </div>
+      </details>
     </div>
 
     <div class="mb-3 flex gap-1 no-scrollbar overflow-x-auto overflow-y-hidden border-b border-gray-100 dark:border-gray-800">
