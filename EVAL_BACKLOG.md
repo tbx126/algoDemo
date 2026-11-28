@@ -38,7 +38,7 @@
 - [x] U8 | P1 | M | src/views/eval/EvalDetailView.vue | 评测详情精简（U-b/U-c/U-d）：主指标单独突出，其余指标改为紧凑的指标表（不再一指标一卡）；参照基线并入指标区（与主指标对比）；复现信息、运行参数、耗时与显存合并为一张「运行信息」卡，运行参数默认折叠；顶层卡片数明显减少 | typecheck/build；1440/375、亮/暗截图前后对比，顶层卡片数减少、首屏可见主指标与基线对比；控制台无报错
 - [ ] U9 | P1 | M | src/views/eval/EvalListView.vue + EvalTable.vue | 评测任务列表：GPU 队列卡改为页头右侧一行状态；页头与 ResourceList 对齐；表格算法/基准列显示简称并完整 title，不再截成「Admin/新能源功率预测（LightG…」 | 截图对比
 - [x] U10 | P1 | M | src/views/benchmark/BenchmarkListView.vue | 评测基准列表向 ResourceList 看齐：左侧按任务筛选、一行标题/搜索/排序/主按钮；卡片减负（说明 1 行、chip 合并为 1 行） | 截图对比
-- [ ] U12 | P1 | S | src/views/benchmark/BenchmarkDetailView.vue、src/api/index.ts | B1 后续：getStandard 把「后端不可用 / 请求失败」与「该任务没有标准（404）」都返回 null，评测规则页对真实基准也会显示「尚未定义评测标准，当前基准为前端模拟」，与事实不符（2026-11-28 后端重启期间实测出现）。应区分：404 → 现文案；请求失败 → 「评测标准加载失败」并可重试 | 断开后端时文案正确；截图
+- [x] U12 | P1 | S | src/views/benchmark/BenchmarkDetailView.vue、src/api/index.ts | B1 后续：getStandard 把「后端不可用 / 请求失败」与「该任务没有标准（404）」都返回 null，评测规则页对真实基准也会显示「尚未定义评测标准，当前基准为前端模拟」，与事实不符（2026-11-28 后端重启期间实测出现）。应区分：404 → 现文案；请求失败 → 「评测标准加载失败」并可重试 | 断开后端时文案正确；截图
 - [ ] U11 | P2 | S | src/views/benchmark/BenchmarkDetailView.vue | 排行榜指标列过多：默认显示主指标 + 前 3 个指标，其余通过「全部指标」开关展开 | 截图
 
 ## 标准设计（新一轮，按标准覆盖矩阵）

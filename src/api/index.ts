@@ -785,13 +785,21 @@ export async function getBenchmark(id: string): Promise<Benchmark> {
 }
 
 // GET /real-api/standards/{task}
+// 返回 null 只表示该任务确实没有评测标准（404）；后端不可用、代理 502、响应异常等一律抛 ApiError，
+// 避免页面把「暂时取不到」误显示成「尚未定义标准 / 前端模拟」。
 export async function getStandard(task: string): Promise<EvalStandard | null> {
+  let resp: Response
   try {
-    const resp = await fetch(`/real-api/standards/${encodeURIComponent(task)}`)
-    if (!resp.ok) return null
+    resp = await fetch(`/real-api/standards/${encodeURIComponent(task)}`)
+  } catch {
+    throw new ApiError(503, '无法连接评测后端')
+  }
+  if (resp.status === 404) return null
+  if (!resp.ok) throw new ApiError(resp.status, `评测标准加载失败（HTTP ${resp.status}）`)
+  try {
     return (await resp.json()) as EvalStandard
   } catch {
-    return null
+    throw new ApiError(502, '评测标准响应格式不正确')
   }
 }
 

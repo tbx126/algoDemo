@@ -26,7 +26,7 @@ const editOpen = ref(false)
 const { data: rows } = useAsync(() => getLeaderboard(id.value))
 const { data: runs } = useAsync(() => listEvals({ benchmarkId: id.value }))
 const { data: ev } = useAsync(async () => (b.value ? getEvaluator(b.value.evaluator).catch(() => null) : null), [b])
-const { data: std, loading: stdLoading } = useAsync(async () => (b.value ? getStandard(b.value.task) : null), [b])
+const { data: std, loading: stdLoading, error: stdError, reload: reloadStd } = useAsync(async () => (b.value ? getStandard(b.value.task) : null), [b])
 
 const stdMetricMap = computed(() => {
   const map = new Map<string, StandardMetric>()
@@ -358,6 +358,10 @@ const scatterPts = computed(() =>
               </div>
             </template>
             <p v-else-if="stdLoading" class="text-gray-400 dark:text-gray-500">正在加载评测标准…</p>
+            <p v-else-if="stdError" class="flex flex-wrap items-center gap-2 text-gray-500 dark:text-gray-400">
+              {{ stdError.message }}，暂时无法显示评测标准。
+              <button type="button" class="btn-default px-2 py-0.5 text-xs" @click="reloadStd">重试</button>
+            </p>
             <p v-else class="text-gray-500 dark:text-gray-400">该任务类型尚未定义评测标准，当前基准为前端模拟。</p>
           </div>
 
