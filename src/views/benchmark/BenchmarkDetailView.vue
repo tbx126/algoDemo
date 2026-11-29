@@ -33,6 +33,11 @@ const { data: std, loading: stdLoading, error: stdError, reload: reloadStd } = u
 const plannedStd = computed(() => (b.value && !std.value && !stdLoading.value && !stdError.value ? (PLANNED_STANDARDS[b.value.task] ?? null) : null))
 const shownStd = computed(() => std.value ?? plannedStd.value)
 
+/** 页头「基准说明」：主指标定义（名称、方向取基准配置，口径说明取评测标准） */
+const primaryMetric = computed(() => b.value?.metrics.find((m) => m.primary) ?? b.value?.metrics[0] ?? null)
+const primaryDesc = computed(() => (primaryMetric.value ? (stdMetricMap.value.get(primaryMetric.value.key)?.desc ?? '') : ''))
+const datasetName = computed(() => (b.value ? (b.value.datasetId.split('/')[1] ?? b.value.datasetId) : ''))
+
 const stdMetricMap = computed(() => {
   const map = new Map<string, StandardMetric>()
   const s = shownStd.value
@@ -165,16 +170,38 @@ const scatterPts = computed(() =>
               </p>
               <h1 class="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">{{ b.displayName }}</h1>
               <p class="mt-1 max-w-3xl text-sm text-gray-600 dark:text-gray-400">{{ b.description }}</p>
-              <div class="mt-3 flex flex-wrap gap-1.5">
+
+              <!-- 基准说明：用什么数据、按什么标准、以什么排名；完整规则在「评测规则」 -->
+              <dl class="mt-4 grid max-w-4xl gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
+                <dt class="text-gray-500 dark:text-gray-400">测试集</dt>
+                <dd class="min-w-0">
+                  <RouterLink :to="`/datasets/${b.datasetId}`" class="inline-flex max-w-full items-center gap-1 text-gray-800 hover:text-brand-600 hover:underline dark:text-gray-200 dark:hover:text-brand-500" :title="`查看数据集 ${b.datasetId}`">
+                    <Database class="size-3.5 shrink-0 text-gray-400" />
+                    <span class="mono truncate">{{ datasetName }}</span>
+                    <span class="shrink-0 text-gray-500">· 测试集 {{ b.datasetVersion }}</span>
+                  </RouterLink>
+                </dd>
+                <template v-if="shownStd">
+                  <dt class="text-gray-500 dark:text-gray-400">评测标准</dt>
+                  <dd class="min-w-0 text-gray-700 dark:text-gray-300">
+                    <span class="font-medium text-gray-800 dark:text-gray-200">{{ shownStd.title }}</span>
+                    <span class="mono ml-1 text-xs text-gray-400">v{{ shownStd.version }}</span>
+                    <span v-if="shownStd.summary" class="text-gray-500 dark:text-gray-400">：{{ shownStd.summary }}</span>
+                  </dd>
+                </template>
+                <template v-if="primaryMetric">
+                  <dt class="text-gray-500 dark:text-gray-400">主指标</dt>
+                  <dd class="min-w-0 text-gray-700 dark:text-gray-300">
+                    <span class="font-medium text-gray-800 dark:text-gray-200">{{ primaryMetric.label }}</span>
+                    <span class="ml-1 text-xs text-gray-500">{{ primaryMetric.higherIsBetter ? '越高越好' : '越低越好' }}</span>
+                    <span v-if="primaryDesc" class="text-gray-500 dark:text-gray-400">：{{ primaryDesc }}</span>
+                    <button type="button" class="ml-2 cursor-pointer text-xs whitespace-nowrap text-brand-600 hover:underline dark:text-brand-500" @click="tab = 'rules'">完整评测规则 →</button>
+                  </dd>
+                </template>
+              </dl>
+
+              <div class="mt-4 flex flex-wrap gap-1.5">
                 <TaskBadge :task="b.task" class="max-w-full truncate whitespace-nowrap" />
-                <RouterLink
-                  :to="`/datasets/${b.datasetId}`"
-                  class="chip max-w-full whitespace-nowrap hover:border-gray-400"
-                  :title="`${b.datasetId} · 测试集 ${b.datasetVersion}`"
-                >
-                  <Database class="size-3 shrink-0" />
-                  <span class="min-w-0 truncate">{{ b.datasetId }} · 测试集 {{ b.datasetVersion }}</span>
-                </RouterLink>
                 <button
                   type="button"
                   class="chip mono max-w-full cursor-pointer whitespace-nowrap hover:border-gray-400"

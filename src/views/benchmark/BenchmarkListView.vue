@@ -208,25 +208,27 @@ function fmtScore(v: number | undefined, unit?: string): string {
         <!-- 瀑布流：等宽列、高度随排行榜条数变化；按顺序放入当前最矮的列，阅读顺序仍是从左到右 -->
         <div class="flex items-start gap-3" :class="{ 'opacity-60': loading }">
           <div v-for="(col, ci) in columns" :key="ci" class="flex min-w-0 flex-1 flex-col gap-3">
-            <RouterLink
+            <!-- 整张卡片可点进基准详情：标题链接用 after: 伪元素铺满卡片；数据集链接用 relative z-10 浮在其上，单独跳转 -->
+            <article
               v-for="{ b, primary, top, n } in col"
               :key="b.id"
-              :to="`/benchmarks/${b.id}`"
-              class="group flex min-w-0 flex-col rounded-xl border border-gray-100 bg-gradient-to-r from-gray-50 to-white p-4 transition hover:border-gray-200 hover:shadow-sm dark:border-gray-800 dark:from-gray-900 dark:to-gray-950 dark:hover:border-gray-700"
+              class="group relative flex min-w-0 flex-col rounded-xl border border-gray-100 bg-gradient-to-r from-gray-50 to-white p-4 transition hover:border-gray-200 hover:shadow-sm dark:border-gray-800 dark:from-gray-900 dark:to-gray-950 dark:hover:border-gray-700"
             >
               <div class="flex items-start justify-between gap-2">
                 <h2 class="line-clamp-2 min-w-0 font-medium text-gray-800 group-hover:text-brand-600 dark:text-gray-100 dark:group-hover:text-brand-500">
-                  {{ b.displayName }}
+                  <RouterLink :to="`/benchmarks/${b.id}`" class="after:absolute after:inset-0 after:rounded-xl focus-visible:outline-none">{{ b.displayName }}</RouterLink>
                 </h2>
                 <TaskBadge :task="b.task" class="shrink-0" />
               </div>
-              <p
-                class="mt-1 flex min-w-0 items-center gap-1 text-xs text-gray-500 dark:text-gray-400"
-                :title="`${b.datasetId} · 测试集 ${b.datasetVersion} · ${b.evaluator}@${b.evaluatorVersion}${b.description ? `\n${b.description}` : ''}`"
+              <RouterLink
+                :to="`/datasets/${b.datasetId}`"
+                class="relative z-10 mt-1 flex w-fit max-w-full min-w-0 items-center gap-1 text-xs text-gray-500 hover:text-brand-600 hover:underline dark:text-gray-400 dark:hover:text-brand-500"
+                :title="`查看数据集 ${b.datasetId}`"
               >
                 <Database class="size-3 shrink-0" />
-                <span class="truncate">{{ b.description || `${b.datasetId.split('/')[1] ?? b.datasetId} ${b.datasetVersion}` }}</span>
-              </p>
+                <span class="mono truncate">{{ b.datasetId.split('/')[1] ?? b.datasetId }}</span>
+                <span class="shrink-0">· 测试集 {{ b.datasetVersion }}</span>
+              </RouterLink>
 
               <div class="mt-3 border-t border-gray-100 pt-3 dark:border-gray-800">
                 <div v-if="primary" class="mb-2 flex items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500">
@@ -252,7 +254,7 @@ function fmtScore(v: number | undefined, unit?: string): string {
                 </span>
                 <span class="shrink-0">{{ timeAgo(b.createdAt) }}创建</span>
               </div>
-            </RouterLink>
+            </article>
           </div>
         </div>
       </StateView>
