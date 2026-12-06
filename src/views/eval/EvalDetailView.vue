@@ -17,6 +17,7 @@ import OrgAvatar from '@/components/ui/OrgAvatar.vue'
 import SynthImage from '@/components/ui/SynthImage.vue'
 import SfEvalViz from '@/components/serverfault/SfEvalViz.vue'
 import PfEvalViz from '@/components/powerforecast/PfEvalViz.vue'
+import PanelRenderer from '@/components/eval/PanelRenderer.vue'
 import EvalSectionNav, { type EvalSectionItem } from '@/components/eval/EvalSectionNav.vue'
 import { useRouter } from 'vue-router'
 
@@ -144,7 +145,9 @@ const perClass = computed(() => {
 const errTypes = ['漏检', '误检', '定位偏差', '类别混淆']
 
 const showMetrics = computed(() => Boolean(bench.value && run.value?.status === 'succeeded'))
-const showViz = computed(() => Boolean(run.value?.status === 'succeeded' && (run.value.vizServerFault || run.value.vizPowerForecast)))
+const showViz = computed(() =>
+  Boolean(run.value?.status === 'succeeded' && (run.value.panels?.length || run.value.vizServerFault || run.value.vizPowerForecast)),
+)
 const showErrorSamples = computed(() => Boolean(can.value.testAccess && ds.value && run.value?.status === 'succeeded' && isImageTask(task.value)))
 
 const navItems = computed<EvalSectionItem[]>(() => {
@@ -307,6 +310,8 @@ async function rerun() {
 
       <!-- 可视化图表 -->
       <div v-if="showViz" id="eval-viz" class="mt-6 scroll-mt-32 space-y-6">
+        <!-- 通用数据驱动可视化面板（按 PanelKind 渲染，跨任务复用） -->
+        <PanelRenderer v-if="run.status === 'succeeded' && run.panels?.length" :panels="run.panels" :can-see-test-data="can.testAccess" />
         <!-- 服务器故障检测标准：统一评测器折线图（测试集样本曲线仅管理员可见） -->
         <SfEvalViz v-if="run.status === 'succeeded' && run.vizServerFault" :viz="run.vizServerFault" :show-cases="can.testAccess" />
         <!-- 新能源功率预测标准：5 维折线图可视化（测试集单样本曲线仅管理员可见） -->

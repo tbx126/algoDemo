@@ -17,6 +17,7 @@ from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
@@ -105,6 +106,7 @@ async def _lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="AlgoHub Real Backend", version="0.1.0", lifespan=_lifespan)
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -169,6 +171,14 @@ def bootstrap():
     benchmarks = list(cstate["benchmarks"]) + benchmarks
     evals = list(cstate["evals"]) + evals
 
+    # 详情页专用大体积可视化曲线（vizPowerForecast / vizServerFault，合计 ~250KB）在 /real-api/evals/{id} 按需加载，bootstrap 仅返回摘要字段
+    slim_evals = [
+        {k: v for k, v in ev.items() if k not in ("vizPowerForecast", "vizServerFault")}
+        if ("vizPowerForecast" in ev or "vizServerFault" in ev)
+        else ev
+        for ev in evals
+    ]
+
     return {
         "algorithm": cat_dog,
         "algorithms": algorithms,
@@ -176,7 +186,7 @@ def bootstrap():
         "datasets": datasets,
         "benchmark": cat_dog_bench,
         "benchmarks": benchmarks,
-        "evals": evals,
+        "evals": slim_evals,
         "realAlgoIds": [a["id"] for a in algorithms],
         "realDatasetIds": [d["id"] for d in datasets],
         "realBenchmarkIds": [b["id"] for b in benchmarks],

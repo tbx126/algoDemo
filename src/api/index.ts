@@ -37,10 +37,10 @@ import { benchmarks as B0 } from '@/mock/benchmarks'
 import { evalRuns as E0 } from '@/mock/evals'
 import { STD_SERIES_EVALUATORS, evaluators as EV0 } from '@/mock/evaluators'
 import { orgs as O0, users as U0 } from '@/mock/orgs'
-import realBootstrapSnapshot from '@/mock/realBootstrapSnapshot.json'
 import { useSession } from '@/stores/session'
 import { fakeSha, hashStr, rng } from '@/utils/format'
 import { algoFullLabel } from '@/utils/display'
+import { buildDemoPanels } from '@/utils/demoPanels'
 import { REGIONS } from '@/utils/meta'
 
 // ---------- 原型数据持久化 ----------
@@ -326,15 +326,27 @@ function applyRealBootstrap(payload: {
   }
 
   // 用真实后端评测记录替换真实算法的后端评测记录，保留前端演示创建的评测记录（ev-demo- / ev- / ev-rand-）
+  // 同时保留详情页已按需拉取的大体积可视化曲线（vizPowerForecast / vizServerFault），避免被精简版 bootstrap 覆盖
+  const prevViz = new Map<string, Pick<EvalRun, 'vizPowerForecast' | 'vizServerFault'>>()
   for (let i = db.evals.length - 1; i >= 0; i--) {
     const ev = db.evals[i]
     if (isRealBackendEval(ev.id) && (REAL_ALGO_IDS.has(ev.algorithmId) || LEGACY_REAL_ALGO_IDS.has(ev.algorithmId))) {
+      if (ev.vizPowerForecast || ev.vizServerFault) {
+        prevViz.set(ev.id, { vizPowerForecast: ev.vizPowerForecast, vizServerFault: ev.vizServerFault })
+      }
       db.evals.splice(i, 1)
     }
   }
   const activeEvals = payload.evals.filter((e) => !db.deletedRealIds.includes(e.algorithmId) && !db.deletedRealIds.includes(e.benchmarkId))
   for (const ev of activeEvals) {
-    if (!db.evals.some((x) => x.id === ev.id)) db.evals.push(ev)
+    if (!db.evals.some((x) => x.id === ev.id)) {
+      const kept = prevViz.get(ev.id)
+      if (kept) {
+        if (!ev.vizPowerForecast && kept.vizPowerForecast) ev.vizPowerForecast = kept.vizPowerForecast
+        if (!ev.vizServerFault && kept.vizServerFault) ev.vizServerFault = kept.vizServerFault
+      }
+      db.evals.push(ev)
+    }
   }
   pruneUnusedTags()
   // 真实后端算法同步后，同步补齐 14 区域全量授权（一次性迁移）
@@ -364,23 +376,32 @@ async function syncRealBackend(force = false): Promise<void> {
   return realSyncPromise ?? fetchRealBootstrap()
 }
 
+/** 应用启动时预拉取 bootstrap，与路由懒加载并行，消除首屏串行瀑布 */
+export function prefetchRealBootstrap(): void {
+  if (!realSynced && !realSyncPromise) void fetchRealBootstrap()
+}
+
 function fetchRealBootstrap(): Promise<void> {
   realSyncPromise = (async () => {
+    const ctrl = new AbortController()
+    const timer = setTimeout(() => ctrl.abort(), 1500)
     try {
-      const resp = await fetch('/real-api/bootstrap')
+      const resp = await fetch('/real-api/bootstrap', { signal: ctrl.signal })
       if (!resp.ok) throw new Error('real backend unavailable')
       const payload = await resp.json()
       applyRealBootstrap(payload)
       realBackendAvailable = true
       realSynced = true
     } catch {
-      /* 后端未启动或纯静态部署时，回退到内置的后端数据快照 */
+      /* 后端未启动或纯静态部署时，按需动态加载内置后端数据快照，避免打入首屏主包 */
       realBackendAvailable = false
       if (!realSynced) {
-        applyRealBootstrap(realBootstrapSnapshot as unknown as Parameters<typeof applyRealBootstrap>[0])
+        const { default: snapshot } = await import('@/mock/realBootstrapSnapshot.json')
+        applyRealBootstrap(snapshot as unknown as Parameters<typeof applyRealBootstrap>[0])
         realSynced = true
       }
     } finally {
+      clearTimeout(timer)
       lastRealSyncAt = Date.now()
       realSyncPromise = null
     }
@@ -416,7 +437,11 @@ watch(
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => {
       try {
-        localStorage.setItem(STORE_KEY, JSON.stringify(db))
+        // 不将详情页专用大体积可视化曲线写入 localStorage，减少序列化与首屏反序列化开销
+        localStorage.setItem(
+          STORE_KEY,
+          JSON.stringify(db, (k, v) => (k === 'vizPowerForecast' || k === 'vizServerFault' ? undefined : v)),
+        )
       } catch {
         /* 存储不可用时仅在内存中生效 */
       }
@@ -437,8 +462,8 @@ export function resetPrototypeData() {
   location.reload()
 }
 
-/** 模拟网络延迟：仅在纯前端（未连上真实后端）时使用；连上后端时已有真实网络耗时，不再叠加 */
-const delay = (ms = 220) => (realBackendAvailable ? Promise.resolve() : new Promise((r) => setTimeout(r, ms + Math.random() * 120)))
+/** 模拟网络延迟：读接口默认 0ms 不阻塞页面打开；仅纯前端写操作/模拟推理传入显式 ms 时生效 */
+const delay = (ms = 0) => (!ms || realBackendAvailable ? Promise.resolve() : new Promise((r) => setTimeout(r, ms)))
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x))
 
 export class ApiError extends Error {
@@ -1058,6 +1083,14 @@ export async function createEval(input: { algorithmId: string; algoVersion: stri
     target.finishedAt = new Date().toISOString()
     target.metrics = metrics
     target.perClass = perClass
+    target.panels = buildDemoPanels({
+      bench: b,
+      ds,
+      algoLabel: `${algoFullLabel(a)} ${v.version}`,
+      metrics,
+      r,
+      isRandom,
+    })
     target.durationSec = +(1.2 + r() * 2.4).toFixed(1)
     target.peakGpuMemGB = isRandom ? 0 : +(Math.max(0.4, (v.gpuMem ?? 1.2) * (0.65 + r() * 0.25))).toFixed(2)
     target.latencyMs = metrics.latency_ms ?? +(isRandom ? 0.2 : 6 + r() * 18).toFixed(1)
@@ -1085,7 +1118,6 @@ export async function cancelEval(id: string): Promise<void> {
 // GET /api/scheduler/status
 export async function getQueueStatus(): Promise<QueueStatus> {
   await syncRealBackend()
-  await delay(120)
   return {
     gpuName: 'RTX 4060 Laptop',
     gpuMemTotal: 8,
@@ -1629,7 +1661,6 @@ export function getPendingTrialRegionsForAlgo(algorithmId: string): RegionName[]
 }
 
 export async function listDispatches(): Promise<AlgorithmDispatch[]> {
-  await delay(80)
   return clone(db.dispatches)
 }
 
@@ -1668,7 +1699,6 @@ export async function setAlgorithmDispatches(algorithmId: string, regions: Regio
 }
 
 export async function listTrialRequests(filter: { status?: TrialRequestStatus; region?: RegionName; algorithmId?: string } = {}): Promise<RegionTrialRequest[]> {
-  await delay(80)
   return clone(
     db.trialRequests.filter((r) => {
       if (filter.status && r.status !== filter.status) return false
@@ -1732,7 +1762,6 @@ export async function reviewTrialRequest(requestId: string, approve: boolean, no
 
 // ============ 全局搜索 ============
 export async function quickSearch(q: string) {
-  await delay(80)
   const k = q.toLowerCase()
   const { canSeeAlgo } = useSession()
   return {
@@ -1760,7 +1789,6 @@ export interface Overview {
 // GET /api/overview —— 首页总览（按当前身份的可见范围统计）
 export async function overview(): Promise<Overview> {
   await syncRealBackend(true)
-  await delay(120)
   const { canSeeAlgo } = useSession()
   const now = Date.now()
   const DAY = 86400000

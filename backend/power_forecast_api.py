@@ -59,16 +59,42 @@ def _now() -> str:
     return datetime.now(_TZ).isoformat(timespec="seconds")
 
 
+_HASH_CACHE: dict[tuple[tuple[str, int, int], ...], str] = {}
+_DATASET_CACHE: dict[tuple[str, int, int], dict] = {}
+_EVALS_CACHE: tuple[int, int, list[dict]] | None = None
+
+
+def _file_sig(p: Path) -> tuple[str, int, int]:
+    if not p.exists():
+        return (str(p), -1, -1)
+    st = p.stat()
+    return (str(p), st.st_mtime_ns, st.st_size)
+
+
 def _digest(*paths: Path) -> str:
+    key = tuple(_file_sig(p) for p in paths)
+    cached = _HASH_CACHE.get(key)
+    if cached is not None:
+        return cached
     h = hashlib.sha256()
     for p in paths:
         if p.exists():
             h.update(p.read_bytes())
-    return "sha256:" + h.hexdigest()
+    val = "sha256:" + h.hexdigest()
+    _HASH_CACHE[key] = val
+    return val
 
 
 def _weights_hash(mod: ModuleType) -> str:
-    return pstd.sha256_file(mod.WEIGHT_PATH) if mod.WEIGHT_PATH.exists() else ""
+    if not mod.WEIGHT_PATH.exists():
+        return ""
+    key = (_file_sig(mod.WEIGHT_PATH),)
+    cached = _HASH_CACHE.get(key)
+    if cached is not None:
+        return cached
+    val = pstd.sha256_file(mod.WEIGHT_PATH)
+    _HASH_CACHE[key] = val
+    return val
 
 
 # ================================================================== 数据集与基准发现
@@ -119,8 +145,19 @@ def _part_rows(ds_id: str, d: Path, part: str, limit: int) -> list[dict]:
 
 
 def _dataset_obj(ds_id: str, d: Path) -> dict:
+    meta_path = d / "meta.json"
+    readme_path = d / "README.md"
+    cache_key = (
+        ds_id,
+        meta_path.stat().st_mtime_ns if meta_path.exists() else -1,
+        readme_path.stat().st_mtime_ns if readme_path.exists() else -1,
+    )
+    cached = _DATASET_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
     meta = pstd.read_meta(d) or {}
-    readme = (d / "README.md").read_text(encoding="utf-8") if (d / "README.md").exists() else ""
+    readme = readme_path.read_text(encoding="utf-8") if readme_path.exists() else ""
     org, name = ds_id.split("/", 1)
 
     def part(p: str) -> dict:
@@ -141,7 +178,7 @@ def _dataset_obj(ds_id: str, d: Path) -> dict:
             "classCounts": s.get("classCounts", {}),
         }
 
-    return {
+    obj = {
         "id": ds_id,
         "org": org,
         "name": name,
@@ -160,6 +197,8 @@ def _dataset_obj(ds_id: str, d: Path) -> dict:
         "previewSeed": 4100,
         "realPreview": {"train": _part_rows(ds_id, d, "train", 12), "test": _part_rows(ds_id, d, "test", 12)},
     }
+    _DATASET_CACHE[cache_key] = obj
+    return obj
 
 
 def _benchmark_obj(meta: dict) -> dict:
@@ -413,9 +452,22 @@ runtime: {runtime}
     }
 
 
+def _load_evals_cached() -> list[dict]:
+    """只读场景（bootstrap 等）按文件 mtime/size 缓存解析结果，避免每次重复解析大 JSON。"""
+    global _EVALS_CACHE
+    if not EVALS_PATH.exists():
+        return []
+    st = EVALS_PATH.stat()
+    if _EVALS_CACHE and _EVALS_CACHE[0] == st.st_mtime_ns and _EVALS_CACHE[1] == st.st_size:
+        return _EVALS_CACHE[2]
+    data = _load_evals()
+    _EVALS_CACHE = (st.st_mtime_ns, st.st_size, data)
+    return data
+
+
 def bootstrap_pf() -> tuple[list[dict], list[dict], list[dict], list[dict]]:
     benches = _benchmarks()
-    evals = _load_evals()
+    evals = _load_evals_cached()
     return (
         [_algorithm_obj(m, evals, benches) for m in ALGORITHM_MODULES if m.WEIGHT_PATH.exists()],
         [_dataset_obj(i, d) for i, d in DATASETS.items()],

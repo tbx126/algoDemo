@@ -385,6 +385,62 @@ export interface Benchmark {
 
 export type EvalStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled'
 
+export type EvalPanelKind = 'table' | 'line' | 'bar' | 'cdf' | 'confusion-matrix'
+
+export interface EvalPanelBase {
+  id: string
+  title: string
+  desc?: string
+  kind: EvalPanelKind
+  /** 是否包含测试集内容（厂商账号不可见） */
+  exposesTestData?: boolean
+}
+
+export interface EvalTablePanel extends EvalPanelBase {
+  kind: 'table'
+  columns: { key: string; label: string; align?: 'left' | 'right' }[]
+  rows: (Record<string, string | number | boolean | undefined> & { highlight?: boolean })[]
+}
+
+export interface EvalLinePanel extends EvalPanelBase {
+  kind: 'line'
+  xLabel: string
+  yLabel: string
+  xUnit?: string
+  yUnit?: string
+  series: { name: string; color?: string; dashed?: boolean; points: { x: number; y: number }[] }[]
+}
+
+export interface EvalBarPanel extends EvalPanelBase {
+  kind: 'bar'
+  unit?: string
+  maxValue?: number
+  items: { label: string; value: number; highlight?: boolean }[]
+}
+
+export interface EvalCdfPanel extends EvalPanelBase {
+  kind: 'cdf'
+  xLabel: string
+  xUnit?: string
+  p50?: number
+  p90?: number
+  points: { x: number; y: number }[] // y: 0~100 (%)
+}
+
+export interface EvalConfusionMatrixPanel extends EvalPanelBase {
+  kind: 'confusion-matrix'
+  labels: string[]
+  /** matrix[row=真实类别][col=预测类别] = 样本数 */
+  matrix: number[][]
+}
+
+export type EvalPanel =
+  | EvalTablePanel
+  | EvalLinePanel
+  | EvalBarPanel
+  | EvalCdfPanel
+  | EvalConfusionMatrixPanel
+
 export interface EvalRun {
   id: string
   algorithmId: string
@@ -410,6 +466,8 @@ export interface EvalRun {
   perClass?: { label: string; value: number }[]
   /** 各类别分数的含义（缺省为「各类别 + 主指标」） */
   perClassLabel?: string
+  /** 通用数据驱动可视化面板（按 PanelKind 渲染，跨任务复用） */
+  panels?: EvalPanel[]
   /** 服务器故障检测标准：统一评测器输出的折线图数据 */
   vizServerFault?: import('@/components/serverfault/types').ServerFaultViz
   vizPowerForecast?: import('@/components/powerforecast/types').PfEvalVizData

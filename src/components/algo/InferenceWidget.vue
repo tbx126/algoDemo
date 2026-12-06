@@ -254,7 +254,7 @@ const accept = computed(() => (isImageTask.value ? 'image/*' : props.algo.task =
         <p class="mb-1.5 text-xs text-gray-500">或使用示例</p>
         <div class="grid grid-cols-3 gap-2">
           <button v-for="(s, i) in samples" :key="i" class="cursor-pointer overflow-hidden rounded-md border border-gray-200 transition hover:ring-2 hover:ring-brand-500/40 dark:border-gray-700" :aria-label="`使用示例图片 ${i + 1}`" @click="pickSample(i)">
-            <img :src="s" alt="" class="aspect-[4/3] w-full object-cover" />
+            <img :src="s" alt="" class="aspect-[4/3] w-full object-cover" loading="lazy" decoding="async" />
           </button>
         </div>
       </div>
