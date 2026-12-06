@@ -193,7 +193,7 @@ async function rerun() {
 </script>
 
 <template>
-  <StateView :loading="loading && !run" :error="error" back-to="/evals" back-label="返回评测任务列表">
+  <StateView :loading="loading && !run" :error="error" back-to="/evals?view=tasks" back-label="返回评测记录">
     <div v-if="run">
       <div class="container-page pt-8">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">

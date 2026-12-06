@@ -325,12 +325,17 @@ function applyRealBootstrap(payload: {
     if (LEGACY_REAL_ALGO_IDS.has(db.algorithms[i].id)) db.algorithms.splice(i, 1)
   }
 
-  // 用真实后端评测记录替换真实算法的评测记录（跳过已被删除的算法/基准）
+  // 用真实后端评测记录替换真实算法的后端评测记录，保留前端演示创建的评测记录（ev-demo- / ev- / ev-rand-）
   for (let i = db.evals.length - 1; i >= 0; i--) {
-    if (REAL_ALGO_IDS.has(db.evals[i].algorithmId) || LEGACY_REAL_ALGO_IDS.has(db.evals[i].algorithmId)) db.evals.splice(i, 1)
+    const ev = db.evals[i]
+    if (isRealBackendEval(ev.id) && (REAL_ALGO_IDS.has(ev.algorithmId) || LEGACY_REAL_ALGO_IDS.has(ev.algorithmId))) {
+      db.evals.splice(i, 1)
+    }
   }
   const activeEvals = payload.evals.filter((e) => !db.deletedRealIds.includes(e.algorithmId) && !db.deletedRealIds.includes(e.benchmarkId))
-  db.evals.unshift(...activeEvals)
+  for (const ev of activeEvals) {
+    if (!db.evals.some((x) => x.id === ev.id)) db.evals.push(ev)
+  }
   pruneUnusedTags()
   // 真实后端算法同步后，同步补齐 14 区域全量授权（一次性迁移）
   try {
@@ -800,46 +805,41 @@ export async function getBenchmark(id: string): Promise<Benchmark> {
 }
 
 // GET /real-api/standards/{task}
-// 返回 null 只表示该任务确实没有评测标准（404）；后端不可用、代理 502、响应异常等一律抛 ApiError，
-// 避免页面把「暂时取不到」误显示成「尚未定义标准 / 前端模拟」。
+// Demo 模式下后端不可用时静默返回 null，由前端回退到内置标准说明（PLANNED_STANDARDS）。
 export async function getStandard(task: string): Promise<EvalStandard | null> {
-  let resp: Response
   try {
-    resp = await fetch(`/real-api/standards/${encodeURIComponent(task)}`)
-  } catch {
-    throw new ApiError(503, '无法连接评测后端')
-  }
-  if (resp.status === 404) return null
-  if (!resp.ok) throw new ApiError(resp.status, `评测标准加载失败（HTTP ${resp.status}）`)
-  try {
+    const resp = await fetch(`/real-api/standards/${encodeURIComponent(task)}`)
+    if (!resp.ok) return null
     return (await resp.json()) as EvalStandard
   } catch {
-    throw new ApiError(502, '评测标准响应格式不正确')
+    return null
   }
 }
 
 export async function createBenchmark(
   input: Omit<Benchmark, 'id' | 'createdAt' | 'split'> & { evaluatorScript?: File },
 ): Promise<Benchmark> {
-  if (REAL_DS_IDS.has(input.datasetId)) {
+  if (realBackendAvailable && REAL_DS_IDS.has(input.datasetId)) {
     const { evaluatorScript, ...meta } = input
     const fd = new FormData()
     fd.append('metadata_json', JSON.stringify(meta))
     if (evaluatorScript) fd.append('evaluator_script', evaluatorScript, evaluatorScript.name)
-    const resp = await fetch('/real-api/benchmarks', { method: 'POST', body: fd })
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({ detail: '真实评测基准创建失败' }))
-      throw new ApiError(resp.status, err.detail || '真实评测基准创建失败')
+    try {
+      const resp = await fetch('/real-api/benchmarks', { method: 'POST', body: fd })
+      if (resp.ok) {
+        const b = (await resp.json()) as Benchmark
+        REAL_BENCH_IDS.add(b.id)
+        const idx = db.benchmarks.findIndex((x) => x.id === b.id)
+        if (idx >= 0) db.benchmarks[idx] = b
+        else db.benchmarks.unshift(b)
+        return clone(b)
+      }
+    } catch {
+      /* 后端不可用时降级为前端本地创建 */
     }
-    const b = (await resp.json()) as Benchmark
-    REAL_BENCH_IDS.add(b.id)
-    const idx = db.benchmarks.findIndex((x) => x.id === b.id)
-    if (idx >= 0) db.benchmarks[idx] = b
-    else db.benchmarks.unshift(b)
-    return clone(b)
   }
-  await delay(500)
-  if (db.benchmarks.some((b) => b.name === input.name)) throw new ApiError(409, '同名 Benchmark 已存在')
+  await delay(260)
+  if (db.benchmarks.some((b) => b.name === input.name)) throw new ApiError(409, '同名评测基准已存在')
   const { evaluatorScript: _, ...rest } = input
   const b: Benchmark = { ...rest, id: input.name, split: 'test', createdAt: new Date().toISOString() }
   db.benchmarks.unshift(b)
@@ -910,9 +910,9 @@ export function isRealBackendBenchmark(benchmarkId: string): boolean {
   return realBackendAvailable && REAL_BENCH_IDS.has(benchmarkId)
 }
 
-/** 该「算法 × 基准」组合当前是否会走真实后端评测（与 createEval 真实分支条件一致） */
-export function isRealBackendEvalTarget(algorithmId: string, benchmarkId: string): boolean {
-  return REAL_ALGO_IDS.has(algorithmId) && isRealBackendBenchmark(benchmarkId)
+/** 当前为前端 Demo 演示模式：发起评测走轻量前端模拟，不触发重型后端计算 */
+export function isRealBackendEvalTarget(_algorithmId: string, _benchmarkId: string): boolean {
+  return false
 }
 
 export async function getEval(id: string): Promise<EvalRun> {
@@ -938,71 +938,55 @@ export async function getEval(id: string): Promise<EvalRun> {
   return clone(r)
 }
 
-// POST /api/evals
+function synthesizeDemoMetric(m: Benchmark['metrics'][number], r: () => number, isRandom: boolean): number {
+  if (isRandom) {
+    if (m.key === 'psnr') return +(11 + r() * 6).toFixed(2)
+    if (m.key === 'ssim') return +(0.35 + r() * 0.25).toFixed(4)
+    if (m.key === 'cer' || m.key === 'false_alarm_rate') return +(45 + r() * 35).toFixed(2)
+    if (m.key === 'detect_delay_min') return +(8 + r() * 12).toFixed(2)
+    if (m.key === 'night_mw' || m.key === 'peak_err_mw') return +(12 + r() * 18).toFixed(2)
+    if (m.unit === 'ms') return +(0.5 + r() * 2).toFixed(1)
+    if (m.unit === 'GB') return 0.1
+    return m.unit === '%' ? +(18 + r() * 38).toFixed(2) : +(r() * 40).toFixed(2)
+  }
+  if (m.key === 'psnr') return +(23.5 + r() * 7.5).toFixed(2)
+  if (m.key === 'ssim') return +(0.82 + r() * 0.14).toFixed(4)
+  if (m.key === 'accuracy_rate') return +(81 + r() * 11).toFixed(2)
+  if (m.key === 'nrmse' || m.key === 'nmae' || m.key === 'cer') return +(6 + r() * 11).toFixed(2)
+  if (m.key === 'rmse') return +(14 + r() * 8).toFixed(2)
+  if (m.key === 'mae') return +(9 + r() * 5).toFixed(2)
+  if (m.key === 'false_alarm_rate') return +(1.2 + r() * 5.5).toFixed(2)
+  if (m.key === 'detect_delay_min') return +(1.4 + r() * 3.8).toFixed(2)
+  if (m.key === 'night_mw') return +(0.05 + r() * 0.45).toFixed(2)
+  if (m.key === 'peak_err_mw') return +(2.5 + r() * 5.5).toFixed(2)
+  if (m.key === 'skill') return +(14 + r() * 24).toFixed(2)
+  if (m.key === 'latency_ms' || m.unit === 'ms') return +(4.5 + r() * 18).toFixed(1)
+  if (m.key === 'peak_mem_gb' || m.unit === 'GB') return +(0.6 + r() * 2.4).toFixed(2)
+  if (m.unit === '%') return m.higherIsBetter ? +(79 + r() * 16).toFixed(2) : +(4 + r() * 12).toFixed(2)
+  return m.higherIsBetter ? +(0.78 + r() * 0.18).toFixed(3) : +(5 + r() * 12).toFixed(2)
+}
+
+// POST /api/evals —— Demo 轻量前端模拟评测（支持实时进度推进、取消与自动更新排行榜）
 export async function createEval(input: { algorithmId: string; algoVersion: string; benchmarkId: string; params: EvalRun['params'] }): Promise<EvalRun> {
   const { user, can, canSeeAlgo } = useSession()
   await syncRealBackend(!realBackendAvailable)
-  const a = db.algorithms.find((x) => x.id === input.algorithmId)!
+  const a = db.algorithms.find((x) => x.id === input.algorithmId)
+  if (!a) throw new ApiError(404, '算法不存在')
   if (!can.value.runEval || !canSeeAlgo(a)) throw new ApiError(403, '只能评测自己的算法')
-  const v = a.versions.find((x) => x.version === input.algoVersion)!
+  const v = a.versions.find((x) => x.version === input.algoVersion)
+  if (!v) throw new ApiError(404, '算法版本不存在')
   if (v.status !== 'ready') throw new ApiError(400, '该算法版本尚不可用（未通过构建或审核）')
-  const b = db.benchmarks.find((x) => x.id === input.benchmarkId)!
-  if (input.algorithmId !== REAL_RANDOM_ID && a.task !== b.task) throw new ApiError(400, '算法任务类型与 Benchmark 不匹配')
+  const b = db.benchmarks.find((x) => x.id === input.benchmarkId)
+  if (!b) throw new ApiError(404, '评测基准不存在')
+  if (input.algorithmId !== REAL_RANDOM_ID && a.task !== b.task) throw new ApiError(400, '算法任务类型与评测基准不匹配')
 
-  // 所有真实后端算法（内置或自助上传）× 所有真实后端评测基准：统一走真实后端评测引擎
-  if (isRealBackendEvalTarget(input.algorithmId, input.benchmarkId)) {
-    const resp = await fetch('/real-api/evals', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...input, submittedBy: user.value.username }),
-    })
-    if (!resp.ok) {
-      const err = await resp.json().catch(() => ({ detail: '真实评测提交失败' }))
-      throw new ApiError(resp.status, err.detail || '真实评测提交失败')
-    }
-    const run = (await resp.json()) as EvalRun
-    db.evals.unshift(run)
-    return clone(run)
-  }
-
-  // Admin/random 在其他任意任务基准上：立即生成对应指标结构的随机基线评测结果
-  if (input.algorithmId === REAL_RANDOM_ID) {
-    await delay(300)
-    const now = new Date().toISOString()
-    const metrics: Record<string, number> = {}
-    for (const m of b.metrics) {
-      metrics[m.key] = m.unit === '%' ? +(15 + Math.random() * 45).toFixed(2) : +(Math.random() * 100).toFixed(2)
-    }
-    for (const other of db.evals) {
-      if (other.algorithmId === REAL_RANDOM_ID && other.algoVersion === input.algoVersion && other.benchmarkId === b.id) other.isLatestValid = false
-    }
-    const run: EvalRun = {
-      id: `ev-rand-${1100 + db.evals.length}`,
-      ...input,
-      status: 'succeeded',
-      progress: 100,
-      submittedBy: user.value.username,
-      submittedAt: now,
-      startedAt: now,
-      finishedAt: now,
-      metrics,
-      imageDigest: v.imageDigest ?? '',
-      weightsHash: v.weightsHash ?? '',
-      evaluatorVersion: b.evaluatorVersion,
-      hardware: 'CPU · Python random',
-      durationSec: 1,
-      peakGpuMemGB: 0,
-      latencyMs: 0.1,
-      isLatestValid: true,
-      logs: [`[runner] Admin/random 在 ${b.displayName}（${b.task}）上完成全随机基线评测`, `[evaluator] ${JSON.stringify(metrics)}`],
-    }
-    db.evals.unshift(run)
-    return clone(run)
-  }
-
-  await delay(300)
-  const id = `ev-${1100 + db.evals.length}`
+  await delay(180)
+  const isRandom = input.algorithmId === REAL_RANDOM_ID
+  const seq = 1101 + db.evals.length
+  const id = isRandom ? `ev-rand-${seq}` : `ev-demo-${seq}`
   const now = new Date().toISOString()
+  const ds = db.datasets.find((d) => d.id === b.datasetId)
+
   const run: EvalRun = {
     id,
     ...input,
@@ -1011,37 +995,59 @@ export async function createEval(input: { algorithmId: string; algoVersion: stri
     submittedBy: user.value.username,
     submittedAt: now,
     metrics: {},
-    imageDigest: v.imageDigest ?? '',
-    weightsHash: v.weightsHash ?? '',
+    imageDigest: v.imageDigest ?? `sha256:demo${hashStr(a.id + v.version).toString(16).padStart(12, '0')}`,
+    weightsHash: v.weightsHash ?? `sha256:w${hashStr(v.version + b.id).toString(16).padStart(12, '0')}`,
     evaluatorVersion: b.evaluatorVersion,
-    hardware: 'NVIDIA RTX 4060 Laptop (8GB) · i9-13900H · CUDA 12.4',
+    hardware: isRandom ? 'CPU · Python random' : '演示评测节点 · RTX 4060 (8GB)',
     isLatestValid: false,
-    logs: [`[scheduler] 任务入队，声明显存 ${v.gpuMem ?? 0} GB`, '[scheduler] 正在分配推理容器并挂载测试集…'],
+    logs: [
+      `[scheduler] 评测任务 ${id} 已入队（目标：${a.id}@${v.version} × ${b.displayName}）`,
+      `[scheduler] 正在分配评测环境并挂载测试集 ${b.datasetId}@${b.datasetVersion}…`,
+    ],
   }
   db.evals.unshift(run)
 
-  // 离线模拟模式下自动推进任务进度，避免永久停留在「排队中」
+  // 阶段 1：开始运行
   setTimeout(() => {
     const target = db.evals.find((x) => x.id === id)
     if (!target || target.status !== 'queued') return
     target.status = 'running'
     target.startedAt = new Date().toISOString()
-    target.progress = 55
-    target.logs.push(`[runner] 加载 ${a.id}@${v.version}，开始在 ${b.datasetId}@${b.datasetVersion} 测试集上推理…`)
-  }, 600)
+    target.progress = 35
+    target.logs.push(`[runner] 加载 ${a.id}@${v.version} 完成，开始在测试集上批量推理…`)
+  }, 450)
 
+  // 阶段 2：汇总指标
+  setTimeout(() => {
+    const target = db.evals.find((x) => x.id === id)
+    if (!target || target.status !== 'running') return
+    target.progress = 72
+    target.logs.push(`[evaluator] 推理完成，调用 ${b.evaluator}@${b.evaluatorVersion} 汇总指标与分组统计…`)
+  }, 1150)
+
+  // 阶段 3：完成并更新上榜状态
   setTimeout(() => {
     const target = db.evals.find((x) => x.id === id)
     if (!target || target.status === 'canceled') return
-    const seed = hashStr(`${a.id}:${v.version}:${b.id}:${db.evals.length}`)
+    const seed = hashStr(`${a.id}:${v.version}:${b.id}:${seq}`)
     const r = rng(seed)
     const metrics: Record<string, number> = {}
     for (const m of b.metrics) {
-      if (m.key === 'accuracy_rate') metrics[m.key] = +(74 + r() * 6).toFixed(2)
-      else if (m.key === 'rmse') metrics[m.key] = +(20 + r() * 6).toFixed(2)
-      else if (m.key === 'mae') metrics[m.key] = +(13 + r() * 4).toFixed(2)
-      else metrics[m.key] = m.unit === '%' ? +(78 + r() * 16).toFixed(2) : +(22 + r() * 8).toFixed(2)
+      metrics[m.key] = synthesizeDemoMetric(m, r, isRandom)
     }
+    const primary = b.metrics.find((m) => m.primary) ?? b.metrics[0]
+    const primaryVal = primary ? metrics[primary.key] : 85
+    const perClass =
+      ds?.classes?.length && primary
+        ? ds.classes
+            .filter((c) => !c.startsWith('……'))
+            .slice(0, 8)
+            .map((label) => ({
+              label,
+              value: +(primary.unit === '%' ? Math.max(0, Math.min(100, primaryVal + (r() - 0.5) * 14)) : Math.max(0, primaryVal * (0.88 + r() * 0.24))).toFixed(2),
+            }))
+        : undefined
+
     for (const other of db.evals) {
       if (other.id !== id && other.algorithmId === input.algorithmId && other.algoVersion === input.algoVersion && other.benchmarkId === b.id) {
         other.isLatestValid = false
@@ -1051,12 +1057,16 @@ export async function createEval(input: { algorithmId: string; algoVersion: stri
     target.progress = 100
     target.finishedAt = new Date().toISOString()
     target.metrics = metrics
-    target.durationSec = 1.4
-    target.peakGpuMemGB = Math.max(0.1, v.gpuMem ?? 0.1)
-    target.latencyMs = 1.5
+    target.perClass = perClass
+    target.durationSec = +(1.2 + r() * 2.4).toFixed(1)
+    target.peakGpuMemGB = isRandom ? 0 : +(Math.max(0.4, (v.gpuMem ?? 1.2) * (0.65 + r() * 0.25))).toFixed(2)
+    target.latencyMs = metrics.latency_ms ?? +(isRandom ? 0.2 : 6 + r() * 18).toFixed(1)
     target.isLatestValid = true
-    target.logs.push(`[done] 评测完成：${JSON.stringify(metrics)}`)
-  }, 1500)
+    target.logs.push(`[done] 评测完成（演示模式）：${JSON.stringify(metrics)}，已更新排行榜`)
+
+    const algoRef = db.algorithms.find((x) => x.id === input.algorithmId)
+    if (algoRef) algoRef.evalCount = (algoRef.evalCount ?? 0) + 1
+  }, 1900)
 
   return clone(run)
 }

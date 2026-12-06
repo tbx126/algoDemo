@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { PLANNED_STANDARDS } from '@/utils/plannedStandards'
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowDown, ArrowUp, Cpu, Database, FlaskConical, Lock, Pencil, Save, Scale, Trophy, X, Table2, ChartScatter } from 'lucide-vue-next'
 import { ApiError, getBenchmark, getEvaluator, getLeaderboard, getStandard, listEvals, updateEvaluator } from '@/api'
@@ -15,6 +15,7 @@ import EditBenchmarkModal from '@/components/admin/EditBenchmarkModal.vue'
 import TaskBadge from '@/components/ui/TaskBadge.vue'
 import OrgAvatar from '@/components/ui/OrgAvatar.vue'
 import EvalTable from '@/components/benchmark/EvalTable.vue'
+import QuickEvalModal from '@/components/eval/QuickEvalModal.vue'
 import TradeoffScatter from '@/components/benchmark/TradeoffScatter.vue'
 import CompareBars from '@/components/benchmark/CompareBars.vue'
 import { toast } from '@/stores/toast'
@@ -24,8 +25,38 @@ const { can } = useSession()
 const id = computed(() => route.params.id as string)
 const { data: b, loading, error } = useAsync(() => getBenchmark(id.value))
 const editOpen = ref(false)
-const { data: rows } = useAsync(() => getLeaderboard(id.value))
-const { data: runs } = useAsync(() => listEvals({ benchmarkId: id.value }))
+const quickEvalOpen = ref(false)
+const { data: rows, reload: reloadRows } = useAsync(() => getLeaderboard(id.value))
+const { data: runs, reload: reloadRuns } = useAsync(() => listEvals({ benchmarkId: id.value }))
+
+const activeRunsCount = computed(() => (runs.value ?? []).filter((r) => r.status === 'queued' || r.status === 'running').length)
+let pollTimer: ReturnType<typeof setInterval> | undefined
+let wasActive = false
+watch(
+  activeRunsCount,
+  (n) => {
+    if (pollTimer) {
+      clearInterval(pollTimer)
+      pollTimer = undefined
+    }
+    if (n > 0) {
+      wasActive = true
+      pollTimer = setInterval(async () => {
+        runs.value = await listEvals({ benchmarkId: id.value })
+      }, 700)
+    } else if (wasActive) {
+      wasActive = false
+      void reloadRows()
+    }
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => pollTimer && clearInterval(pollTimer))
+
+function onQuickSubmitted() {
+  tab.value = 'runs'
+  void reloadRuns()
+}
 const { data: ev } = useAsync(async () => (b.value ? getEvaluator(b.value.evaluator).catch(() => null) : null), [b])
 const { data: std, loading: stdLoading, error: stdError, reload: reloadStd } = useAsync(async () => (b.value ? getStandard(b.value.task) : null), [b])
 
@@ -158,7 +189,7 @@ const scatterPts = computed(() =>
 </script>
 
 <template>
-  <StateView :loading="loading" :error="error" back-to="/benchmarks" back-label="返回评测基准列表">
+  <StateView :loading="loading" :error="error" back-to="/evals" back-label="返回评测中心">
     <template v-if="b">
       <div class="border-b border-gray-100 bg-gradient-to-t from-amber-50/50 to-white pt-8 dark:border-gray-800 dark:from-amber-900/10 dark:to-gray-950">
         <div class="container-page">
@@ -218,7 +249,7 @@ const scatterPts = computed(() =>
             </div>
             <div class="flex flex-wrap gap-2 sm:shrink-0">
               <button v-if="can.admin" class="btn-default" @click="editOpen = true"><Pencil class="size-4" />编辑</button>
-              <RouterLink v-if="can.runEval" :to="`/evals/new?bench=${b.id}`" class="btn-primary"><FlaskConical class="size-4" />提交评测</RouterLink>
+              <button v-if="can.runEval" type="button" class="btn-primary" @click="quickEvalOpen = true"><FlaskConical class="size-4" />发起评测</button>
             </div>
           </div>
           <div class="mt-5 flex gap-1 no-scrollbar overflow-x-auto overflow-y-hidden">
@@ -525,6 +556,7 @@ const scatterPts = computed(() =>
         </div>
       </div>
       <EditBenchmarkModal v-model:open="editOpen" :b="b" @saved="b = $event" />
+      <QuickEvalModal v-model:open="quickEvalOpen" :initial-bench-id="b.id" @submitted="onQuickSubmitted" />
     </template>
   </StateView>
 </template>

@@ -8,7 +8,7 @@
       <div class="flex flex-wrap gap-x-5 gap-y-1">
         <RouterLink to="/algorithms" class="hover:text-gray-900 dark:hover:text-white">算法</RouterLink>
         <RouterLink to="/datasets" class="hover:text-gray-900 dark:hover:text-white">数据集</RouterLink>
-        <RouterLink to="/benchmarks" class="hover:text-gray-900 dark:hover:text-white">评测基准</RouterLink>
+        <RouterLink to="/evals" class="hover:text-gray-900 dark:hover:text-white">评测中心</RouterLink>
         <span class="text-gray-400">前端原型 · 数据均为模拟</span>
       </div>
     </div>

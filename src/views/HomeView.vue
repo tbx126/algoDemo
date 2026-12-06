@@ -195,7 +195,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
         </div>
       </RouterLink>
 
-      <RouterLink to="/benchmarks" class="card group flex items-center gap-3 px-3.5 py-2.5 shadow-xs transition hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-sm dark:hover:border-amber-800">
+      <RouterLink to="/evals" class="card group flex items-center gap-3 px-3.5 py-2.5 shadow-xs transition hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-sm dark:hover:border-amber-800">
         <span class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-amber-100 dark:bg-amber-950/60 dark:text-amber-400 dark:ring-amber-900">
           <Trophy class="size-4" />
         </span>
@@ -208,7 +208,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
         </div>
       </RouterLink>
 
-      <RouterLink to="/evals" class="card group flex items-center gap-3 px-3.5 py-2.5 shadow-xs transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-sm dark:hover:border-emerald-800">
+      <RouterLink to="/evals?view=tasks" class="card group flex items-center gap-3 px-3.5 py-2.5 shadow-xs transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-sm dark:hover:border-emerald-800">
         <span class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-900">
           <FlaskConical class="size-4" />
         </span>
@@ -394,7 +394,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
         <div>
           <div class="mb-2.5 flex items-center justify-between">
             <h2 class="section-title flex items-center gap-1.5 text-sm"><Trophy class="size-4 text-amber-500" />评测基准</h2>
-            <RouterLink to="/benchmarks" class="text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white">全部 →</RouterLink>
+            <RouterLink to="/evals" class="text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white">全部 →</RouterLink>
           </div>
           <div class="card divide-y divide-gray-100 shadow-xs dark:divide-gray-800">
             <RouterLink
@@ -413,7 +413,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
         <div>
           <div class="mb-2.5 flex items-center justify-between">
             <h2 class="section-title flex items-center gap-1.5 text-sm"><FlaskConical class="size-4 text-gray-400" />最近评测动态</h2>
-            <RouterLink to="/evals" class="text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white">全部 →</RouterLink>
+            <RouterLink to="/evals?view=tasks" class="text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white">全部 →</RouterLink>
           </div>
           <div v-if="runs?.length" class="card divide-y divide-gray-100 shadow-xs dark:divide-gray-800">
             <RouterLink
