@@ -41,6 +41,7 @@ import { useSession } from '@/stores/session'
 import { fakeSha, hashStr, rng } from '@/utils/format'
 import { algoFullLabel } from '@/utils/display'
 import { buildDemoPanels } from '@/utils/demoPanels'
+import { LOCAL_STANDARDS } from '@/utils/standardFallback'
 import { REGIONS } from '@/utils/meta'
 
 // ---------- 原型数据持久化 ----------
@@ -830,15 +831,16 @@ export async function getBenchmark(id: string): Promise<Benchmark> {
 }
 
 // GET /real-api/standards/{task}
-// Demo 模式下后端不可用时静默返回 null，由前端回退到内置标准说明（PLANNED_STANDARDS）。
+// 优先读取后端标准声明（单一来源）；后端离线时自动回退到本地内置标准快照，保证 Demo 模式可用。
 export async function getStandard(task: string): Promise<EvalStandard | null> {
   try {
     const resp = await fetch(`/real-api/standards/${encodeURIComponent(task)}`)
-    if (!resp.ok) return null
-    return (await resp.json()) as EvalStandard
+    if (resp.ok) return (await resp.json()) as EvalStandard
   } catch {
-    return null
+    /* 后端未启动时回退本地快照 */
   }
+  const fallback = LOCAL_STANDARDS[task as TaskType]
+  return fallback ? clone(fallback) : null
 }
 
 export async function createBenchmark(
@@ -1568,12 +1570,40 @@ export async function updateDataset(id: string, patch: Partial<Pick<Dataset, 'su
   return clone(d)
 }
 
-// PATCH /api/benchmarks/{id}
-export async function updateBenchmark(id: string, patch: Partial<Pick<Benchmark, 'displayName' | 'description' | 'metrics' | 'datasetVersion'>>): Promise<Benchmark> {
-  await delay(300)
+// PATCH /api/benchmarks/{id} —— 已有成功评测时冻结影响排名的配置（S3/S4）
+export async function updateBenchmark(
+  id: string,
+  patch: Partial<Pick<Benchmark, 'displayName' | 'description' | 'metrics' | 'datasetVersion' | 'enabledPanels' | 'params'>>,
+): Promise<Benchmark> {
+  await delay(220)
   requireAdmin()
   const b = db.benchmarks.find((x) => x.id === id)
   if (!b) throw new ApiError(404, '评测基准不存在')
+  const hasSucceeded = db.evals.some((e) => e.benchmarkId === id && e.status === 'succeeded')
+  if (hasSucceeded) {
+    const frozenChanged: string[] = []
+    if (patch.datasetVersion !== undefined && patch.datasetVersion !== b.datasetVersion) frozenChanged.push('测试集版本')
+    if (patch.metrics !== undefined && JSON.stringify(patch.metrics) !== JSON.stringify(b.metrics)) frozenChanged.push('指标配置')
+    if (patch.params !== undefined && JSON.stringify(patch.params) !== JSON.stringify(b.params ?? {})) frozenChanged.push('评测参数')
+    if (frozenChanged.length) {
+      throw new ApiError(400, `该评测基准已有成功评测记录，以下影响排名的配置已冻结：${frozenChanged.join('、')}。如需变更请新建评测基准。`)
+    }
+  }
+  if (realBackendAvailable && REAL_BENCH_IDS.has(id)) {
+    try {
+      const resp = await fetch(`/real-api/benchmarks/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      if (!resp.ok && resp.status === 400) {
+        const err = await resp.json().catch(() => ({ detail: '保存失败' }))
+        throw new ApiError(400, err.detail || '保存失败')
+      }
+    } catch (e) {
+      if (e instanceof ApiError) throw e
+    }
+  }
   Object.assign(b, patch)
   return clone(b)
 }

@@ -318,6 +318,27 @@ export interface StandardOutputField {
   desc: string
 }
 
+export interface StandardPanelDef {
+  id: string
+  title: string
+  kind: string
+  data_key?: string
+  desc?: string
+  exposes_test_data?: boolean
+  source?: 'evaluation' | 'algorithm'
+}
+
+export interface StandardParamDef {
+  key: string
+  label: string
+  type: 'int' | 'float' | 'bool' | 'str' | 'select'
+  default: string | number | boolean
+  min?: number | null
+  max?: number | null
+  choices?: (string | number | boolean)[]
+  desc?: string
+}
+
 export interface EvalStandard {
   title: string
   version: string
@@ -336,6 +357,8 @@ export interface EvalStandard {
     meta_required?: string[]
   }
   metrics: StandardMetric[]
+  panels?: StandardPanelDef[]
+  params?: StandardParamDef[]
   platformMetrics: StandardMetric[]
 }
 
@@ -379,6 +402,11 @@ export interface Benchmark {
   evaluator: string // 评测器名称
   evaluatorVersion: string
   metrics: MetricDef[]
+  /** S3/S4/S5：基准勾选启用的可视化面板 ID 列表（空/未设置表示全部展示） */
+  enabledPanels?: string[]
+  /** S3/S4：基准级评测参数取值 */
+  params?: Record<string, string | number | boolean>
+  standardVersion?: string | null
   createdAt: string
   org: string
 }

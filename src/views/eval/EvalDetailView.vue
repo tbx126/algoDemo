@@ -145,8 +145,14 @@ const perClass = computed(() => {
 const errTypes = ['漏检', '误检', '定位偏差', '类别混淆']
 
 const showMetrics = computed(() => Boolean(bench.value && run.value?.status === 'succeeded'))
+const enabledPanels = computed(() => {
+  const all = run.value?.panels ?? []
+  const allowed = bench.value?.enabledPanels
+  if (!allowed?.length) return all
+  return all.filter((p) => allowed.includes(p.id))
+})
 const showViz = computed(() =>
-  Boolean(run.value?.status === 'succeeded' && (run.value.panels?.length || run.value.vizServerFault || run.value.vizPowerForecast)),
+  Boolean(run.value?.status === 'succeeded' && (enabledPanels.value.length || run.value.vizServerFault || run.value.vizPowerForecast)),
 )
 const showErrorSamples = computed(() => Boolean(can.value.testAccess && ds.value && run.value?.status === 'succeeded' && isImageTask(task.value)))
 
@@ -310,13 +316,12 @@ async function rerun() {
 
       <!-- 可视化图表 -->
       <div v-if="showViz" id="eval-viz" class="mt-6 scroll-mt-32 space-y-6">
-        <!-- 通用数据驱动可视化面板（按 PanelKind 渲染，跨任务复用） -->
-        <PanelRenderer v-if="run.status === 'succeeded' && run.panels?.length" :panels="run.panels" :can-see-test-data="can.testAccess" />
-        <!-- 服务器故障检测标准：统一评测器折线图（测试集样本曲线仅管理员可见） -->
-        <SfEvalViz v-if="run.status === 'succeeded' && run.vizServerFault" :viz="run.vizServerFault" :show-cases="can.testAccess" />
-        <!-- 新能源功率预测标准：5 维折线图可视化（测试集单样本曲线仅管理员可见） -->
+        <!-- 通用数据驱动可视化面板（按基准 enabledPanels 裁剪，跨任务复用） -->
+        <PanelRenderer v-if="run.status === 'succeeded' && enabledPanels.length" :panels="enabledPanels" :can-see-test-data="can.testAccess" />
+        <!-- 历史快照兼容：仅在尚无标准 panels 时展示专用时序组件 -->
+        <SfEvalViz v-if="run.status === 'succeeded' && !enabledPanels.length && run.vizServerFault" :viz="run.vizServerFault" :show-cases="can.testAccess" />
         <PfEvalViz
-          v-if="run.status === 'succeeded' && run.vizPowerForecast"
+          v-if="run.status === 'succeeded' && !enabledPanels.length && run.vizPowerForecast"
           :viz="run.vizPowerForecast"
           :show-cases="can.testAccess"
           :show-baselines="false"

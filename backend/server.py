@@ -71,6 +71,7 @@ from custom_registry import (
     save_custom_algorithm,
     save_custom_dataset_part,
     save_custom_state,
+    update_custom_benchmark,
     validate_algorithm_package,
     validate_dataset_zip,
 )
@@ -675,6 +676,16 @@ async def create_custom_benchmark_endpoint(
         meta = json.loads(metadata_json)
         script_bytes = await evaluator_script.read() if evaluator_script is not None else None
         return create_custom_benchmark(meta, evaluator_script_bytes=script_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.patch("/real-api/benchmarks/{bench_id}")
+def update_custom_benchmark_endpoint(bench_id: str, patch: dict):
+    try:
+        return update_custom_benchmark(bench_id, patch)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

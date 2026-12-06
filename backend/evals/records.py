@@ -151,6 +151,8 @@ def _mark_eval_succeeded(
     run["isLatestValid"] = True
     run["perClass"] = res["perClass"]
     run["errorSamples"] = res["errorSamples"]
+    if res.get("panels"):
+        run["panels"] = res["panels"]
     run["logs"].extend(extra_logs)
     run["logs"].append(done_log)
     if touch_updated_at:

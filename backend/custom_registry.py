@@ -34,6 +34,8 @@ from PIL import Image, ImageDraw
 import power_forecast_std as pstd
 import server_fault_std as sfstd
 from standards.detection_metrics import Box as DetBox, detection_metrics
+from standards.config import check_freeze_on_update, validate_benchmark_config
+from standards.panels import build_image_panels
 
 from dehaze_registry import (
     DEHAZE_ALGOS,
@@ -835,6 +837,41 @@ def infer_custom_algorithm(algo_id: str, version: str, image_bytes: bytes, param
 
 
 # ==================== 3. 标准化评测基准创建与统一真实评测执行引擎 ====================
+def _validate_custom_evaluator_script(ev_file: Path, bench_id: str, task: str) -> dict:
+    """S6 自定义评测器三项上传检查：1) 可导入且含 evaluate()；2) 若声明 METRICS/PANELS 则校验格式；3) 用最小样例冒烟运行一次。"""
+    spec = importlib.util.spec_from_file_location(f"custom_eval_check_{bench_id}_{time.time_ns()}", str(ev_file))
+    if spec is None or spec.loader is None:
+        raise ValueError("无法加载自定义评测脚本")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    if not hasattr(mod, "evaluate") or not callable(mod.evaluate):
+        raise ValueError("自定义评测脚本必须定义 evaluate(predictions, ground_truth) -> dict 函数")
+
+    declared_metrics = getattr(mod, "METRICS", None)
+    if declared_metrics is not None:
+        if not isinstance(declared_metrics, (list, tuple)) or not all(isinstance(m, dict) and m.get("key") for m in declared_metrics):
+            raise ValueError("自定义评测脚本的 METRICS 必须是包含 key 字段的字典列表")
+    declared_panels = getattr(mod, "PANELS", None)
+    if declared_panels is not None:
+        if not isinstance(declared_panels, (list, tuple)) or not all(isinstance(p, dict) and p.get("id") and p.get("kind") for p in declared_panels):
+            raise ValueError("自定义评测脚本的 PANELS 必须是包含 id 与 kind 字段的字典列表")
+
+    # 3) 最小样例冒烟测试
+    sample_preds = [{"file_name": "images/smoke_0.jpg", "classification": [{"label": "A", "score": 0.9}], "text": "OK", "detections": []}]
+    sample_gt = [{"file_name": "images/smoke_0.jpg", "label": "A", "text": "OK"}]
+    try:
+        out = mod.evaluate(sample_preds, sample_gt)
+    except Exception as exc:
+        raise ValueError(f"自定义评测脚本冒烟测试失败：{exc}") from exc
+    if not isinstance(out, dict):
+        raise ValueError("自定义评测脚本 evaluate() 必须返回 dict（指标字典或含 metrics/panels 的结果字典）")
+    raw_metrics = out["metrics"] if isinstance(out.get("metrics"), dict) else out
+    for k, v in raw_metrics.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and not math.isfinite(v):
+            raise ValueError(f"自定义评测脚本冒烟输出包含非有限数值：{k}={v!r}")
+    return {"declaredMetrics": declared_metrics, "declaredPanels": declared_panels}
+
+
 def create_custom_benchmark(
     meta: dict,
     evaluator_script_bytes: bytes | None = None,
@@ -848,14 +885,15 @@ def create_custom_benchmark(
         ev_dir.mkdir(parents=True, exist_ok=True)
         ev_file = ev_dir / "evaluator.py"
         ev_file.write_bytes(evaluator_script_bytes)
-        # 快速校验脚本可导入且包含 evaluate 函数
-        spec = importlib.util.spec_from_file_location(f"custom_eval_check_{bench_id}", str(ev_file))
-        if spec is None or spec.loader is None:
-            raise ValueError("无法加载自定义评测脚本")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        if not hasattr(mod, "evaluate"):
-            raise ValueError("自定义评测脚本必须定义 evaluate(predictions, ground_truth) -> dict 函数")
+        _validate_custom_evaluator_script(ev_file, bench_id, meta.get("task", "custom"))
+
+    cfg = validate_benchmark_config(
+        meta["task"],
+        meta.get("metrics") or [],
+        enabled_panels=meta.get("enabledPanels"),
+        params=meta.get("params"),
+        custom_script=bool(evaluator_script_bytes),
+    )
 
     bench = {
         "id": bench_id,
@@ -869,6 +907,9 @@ def create_custom_benchmark(
         "evaluator": meta["evaluator"],
         "evaluatorVersion": meta.get("evaluatorVersion") or "v1.0.0",
         "metrics": meta["metrics"],
+        "enabledPanels": cfg["enabledPanels"],
+        "params": cfg["params"],
+        "standardVersion": cfg["standardVersion"],
         "createdAt": iso_now(),
         "org": meta.get("org") or "Admin",
         "hasCustomScript": bool(evaluator_script_bytes),
@@ -880,6 +921,38 @@ def create_custom_benchmark(
         st["benchmarks"].insert(0, bench)
         save_custom_state(st)
     return bench
+
+
+def update_custom_benchmark(bench_id: str, patch: dict) -> dict:
+    """更新自定义评测基准；已有成功评测记录时自动冻结影响排名的配置（S3）。"""
+    with _CUSTOM_LOCK:
+        st = load_custom_state()
+        bench = next((b for b in st["benchmarks"] if b["id"] == bench_id), None)
+        if not bench:
+            raise KeyError(f"评测基准不存在：{bench_id}")
+        has_succeeded = any(
+            e.get("benchmarkId") == bench_id and e.get("status") == "succeeded"
+            for e in st.get("evals", [])
+        )
+        check_freeze_on_update(bench, patch, has_succeeded_evals=has_succeeded)
+        new_metrics = patch.get("metrics", bench.get("metrics") or [])
+        new_panels = patch.get("enabledPanels", bench.get("enabledPanels"))
+        new_params = patch.get("params", bench.get("params"))
+        cfg = validate_benchmark_config(
+            bench["task"],
+            new_metrics,
+            enabled_panels=new_panels,
+            params=new_params,
+            custom_script=bool(bench.get("hasCustomScript")),
+        )
+        for field in ("displayName", "description", "datasetVersion", "metrics"):
+            if field in patch and patch[field] is not None:
+                bench[field] = patch[field]
+        bench["enabledPanels"] = cfg["enabledPanels"]
+        bench["params"] = cfg["params"]
+        bench["standardVersion"] = cfg["standardVersion"]
+        save_custom_state(st)
+        return bench
 
 
 def _resolve_dataset_test_dir(dataset_id: str) -> tuple[Path, str]:
@@ -1191,9 +1264,17 @@ def run_unified_evaluation(
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        raw_metrics = mod.evaluate(predictions, eval_rows)
-        metrics = {str(k): round(float(v), 4) for k, v in raw_metrics.items() if isinstance(v, (int, float))}
-        per_class = []
+        raw_out = mod.evaluate(predictions, eval_rows)
+        # S6：支持返回 {"metrics": {...}, "panels": [...], "perClass": [...]} 或直接返回扁平指标字典
+        if isinstance(raw_out, dict) and isinstance(raw_out.get("metrics"), dict):
+            raw_metrics = raw_out["metrics"]
+            custom_panels = raw_out.get("panels") if isinstance(raw_out.get("panels"), list) else []
+            per_class = raw_out.get("perClass") if isinstance(raw_out.get("perClass"), list) else []
+        else:
+            raw_metrics = raw_out if isinstance(raw_out, dict) else {}
+            custom_panels = []
+            per_class = []
+        metrics = {str(k): round(float(v), 4) for k, v in raw_metrics.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
 
     duration_sec = max(1, round(time.perf_counter() - t_start, 2))
     avg_lat = round(lat_sum / max(1, len(eval_rows)), 1)
@@ -1205,12 +1286,15 @@ def run_unified_evaluation(
     if "peak_mem_gb" in metric_keys and peak_gb is not None:
         metrics["peak_mem_gb"] = peak_gb
 
+    panels = custom_panels if benchmark.get("hasCustomScript") else build_image_panels(task, per_class, metrics)
+
     if on_progress:
         on_progress(98, f"[evaluator] 评测完成：{json.dumps(metrics, ensure_ascii=False)}，单图均耗 {avg_lat} ms")
 
     return {
         "metrics": metrics,
         "perClass": per_class,
+        "panels": panels,
         "errorSamples": error_samples,
         "durationSec": duration_sec,
         "latencyMs": avg_lat,
@@ -1358,12 +1442,24 @@ def predict_batch(raw: np.ndarray, specs: list[dict]) -> dict:
 
 
 def build_template_algorithm_zip(task: str) -> bytes:
-    """生成符合平台标准契约、可直接上传并通过冒烟测试与真实评测的算法包 ZIP"""
+    """生成符合平台统一 S6 算法包契约（algo.yaml + standard + predictor.py）的算法包 ZIP"""
+    std_ver = "2.0.0" if task == "power-forecast" else "1.0.0"
     if task in _SERIES_ALGO_TEMPLATES:
+        yaml_txt = f"""name: template-{task}
+version: v1.0.0
+task: {task}
+standard: {task}@{std_ver}
+framework: PyTorch
+entry: predictor.py
+"""
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("algorithm.py", _SERIES_ALGO_TEMPLATES[task].encode("utf-8"))
-            zf.writestr("README.md", (f"# {task} 标准算法模板\n\n实现 `algorithm.py` 中的 `predict_batch` 标准接口。\n\n" + SERIES_UPLOAD_NOTICE + "\n").encode("utf-8"))
+            zf.writestr("algo.yaml", yaml_txt.encode("utf-8"))
+            zf.writestr("predictor.py", _SERIES_ALGO_TEMPLATES[task].encode("utf-8"))
+            zf.writestr(
+                "README.md",
+                (f"# {task} 标准算法模板\n\n实现 `predictor.py` 中的 `predict_batch` 标准接口。\n\n" + SERIES_UPLOAD_NOTICE + "\n").encode("utf-8"),
+            )
         return buf.getvalue()
     if task == "image-dehazing":
         code = '''"""标准图像去雾算法模板（可直接上传并通过冒烟测试与 PSNR/SSIM 真实评测）"""
@@ -1437,6 +1533,7 @@ class Predictor:
     yaml_txt = f"""name: template-{task}
 version: v1.0.0
 task: {task}
+standard: {task}@{std_ver}
 framework: PyTorch
 entry: predictor.py
 """
@@ -1448,7 +1545,16 @@ entry: predictor.py
 
 
 def build_template_evaluator_py() -> bytes:
-    code = '''"""标准自定义评测器模板：实现 evaluate(predictions, ground_truth) -> dict"""
+    code = '''"""S6 标准自定义评测器模板：声明 METRICS / PANELS 并实现 evaluate(predictions, ground_truth) -> dict"""
+
+METRICS = [
+    {"key": "score", "label": "综合准确率", "higherIsBetter": True, "unit": "%", "primary": True},
+    {"key": "matched", "label": "命中样本数", "higherIsBetter": True, "unit": ""},
+]
+
+PANELS = [
+    {"id": "summary_bar", "title": "样本命中概览", "kind": "bar"},
+]
 
 
 def evaluate(predictions: list[dict], ground_truth: list[dict]) -> dict:
@@ -1460,6 +1566,20 @@ def evaluate(predictions: list[dict], ground_truth: list[dict]) -> dict:
         if top_lbl and top_lbl == gt.get("label"):
             matched += 1
     acc = round(matched / total * 100.0, 2)
-    return {"score": acc, "matched": matched}
+    return {
+        "metrics": {"score": acc, "matched": matched},
+        "panels": [
+            {
+                "id": "summary_bar",
+                "title": "样本命中概览",
+                "kind": "bar",
+                "unit": "",
+                "items": [
+                    {"label": "命中样本", "value": matched, "highlight": True},
+                    {"label": "未命中样本", "value": total - matched},
+                ],
+            }
+        ],
+    }
 '''
     return code.encode("utf-8")

@@ -28,6 +28,7 @@ from fastapi.responses import FileResponse
 
 import server_fault_tcn
 from eval_lock import EVAL_LOCK
+from standards.panels import build_sf_panels
 from standards.validation import validate_metrics
 import server_fault_std as std
 
@@ -281,6 +282,7 @@ def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
                         "latencyMs": res["latencyMs"],
                         "peakGpuMemGB": peak_gb,
                         "isLatestValid": True,
+                        "panels": build_sf_panels(res["vizServerFault"], m, algo_id),
                         "vizServerFault": {**res["vizServerFault"], "bestEpoch": state.get("best_epoch")},
                     })
                     r["logs"].extend(warnings)

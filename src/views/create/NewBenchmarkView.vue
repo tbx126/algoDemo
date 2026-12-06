@@ -1,15 +1,14 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Download, Plus, Sparkles, Trash2, Trophy } from 'lucide-vue-next'
-import { ApiError, createBenchmark, listDatasets, listEvaluators } from '@/api'
+import { Download, Lock, Plus, Sparkles, Trash2, Trophy } from 'lucide-vue-next'
+import { ApiError, createBenchmark, getStandard, listDatasets, listEvaluators } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
 import { toast } from '@/stores/toast'
 import { BUILTIN_TASKS, TASKS, latencyLabel } from '@/utils/meta'
-import { STD_SERIES_EVALUATORS } from '@/mock/evaluators'
 import { PLANNED_STANDARDS } from '@/utils/plannedStandards'
-import type { MetricDef } from '@/types'
+import type { EvalStandard, MetricDef, StandardMetric } from '@/types'
 import StateView from '@/components/ui/StateView.vue'
 import FakeUpload from '@/components/ui/FakeUpload.vue'
 
@@ -19,45 +18,27 @@ const { can, user } = useSession()
 const { data: dsList } = useAsync(() => listDatasets({ pageSize: 999 }))
 const { data: evList } = useAsync(() => listEvaluators())
 
-const PRESETS: Record<string, MetricDef[]> = {
-  // 未接入真实评测器的任务：按前端规划标准预填指标（见 src/utils/plannedStandards.ts）
-  ...Object.fromEntries(
-    Object.entries(PLANNED_STANDARDS).map(([task, s]) => [
-      task,
-      s!.metrics.map((m) => ({ key: m.key, label: m.label, higherIsBetter: m.higher_is_better, unit: m.unit, primary: m.primary_ok || undefined })),
-    ]),
-  ),
-  ...Object.fromEntries(STD_SERIES_EVALUATORS.map((e) => [e.task, e.supportedMetrics.map((m) => ({ ...m }))])),
-  'image-classification': [
-    { key: 'top1', label: '准确率', higherIsBetter: true, unit: '%', primary: true },
-    { key: 'f1', label: 'Macro-F1', higherIsBetter: true, unit: '%' },
-    { key: 'precision', label: '精确率', higherIsBetter: true, unit: '%' },
-    { key: 'recall', label: '召回率', higherIsBetter: true, unit: '%' },
-  ],
-  'image-dehazing': [
-    { key: 'psnr', label: 'PSNR', higherIsBetter: true, unit: 'dB', primary: true },
-    { key: 'ssim', label: 'SSIM', higherIsBetter: true, unit: '' },
-  ],
-  'object-detection': [
-    { key: 'map', label: 'mAP', higherIsBetter: true, unit: '%', primary: true },
-    { key: 'map50', label: 'mAP@50', higherIsBetter: true, unit: '%' },
-    { key: 'map_small', label: 'mAP-S', higherIsBetter: true, unit: '%' },
-  ],
-  'semantic-segmentation': [
-    { key: 'miou', label: 'mIoU', higherIsBetter: true, unit: '%', primary: true },
-    { key: 'pixel_acc', label: '像素准确率', higherIsBetter: true, unit: '%' },
-  ],
-  ocr: [
-    { key: 'char_acc', label: '字符准确率', higherIsBetter: true, unit: '%', primary: true },
-    { key: 'exact_acc', label: '整行准确率', higherIsBetter: true, unit: '%' },
-    { key: 'cer', label: '字符错误率 CER', higherIsBetter: false, unit: '%' },
-  ],
-}
 /** 性能指标：耗时按任务称为单图 / 单窗口 / 单样本 */
 const perfMetrics = (task?: string): MetricDef[] => [
   { key: 'latency_ms', label: latencyLabel(task), higherIsBetter: false, unit: 'ms' },
   { key: 'peak_mem_gb', label: '峰值显存', higherIsBetter: false, unit: 'GB' },
 ]
+
+/** 标准指标转为可勾选的基准指标 key（历史别名优先，兼容已有榜单） */
+function stdMetricKey(sm: StandardMetric): string {
+  const aliases = Object.keys(sm.aliases ?? {})
+  return aliases.length ? aliases[0] : sm.key
+}
+
+function stdMetricToDef(sm: StandardMetric, primary: boolean): MetricDef {
+  return {
+    key: stdMetricKey(sm),
+    label: sm.label.replace(/\{[^}]+\}/g, '1'),
+    higherIsBetter: sm.higher_is_better,
+    unit: sm.unit || undefined,
+    primary: primary || undefined,
+  }
+}
 
 const f = reactive({
   datasetId: (route.query.dataset as string) || '',
@@ -68,48 +49,120 @@ const f = reactive({
   evaluatorKind: 'builtin' as 'builtin' | 'custom',
   evaluatorId: '',
   script: null as { name: string; size: number; file?: File } | null,
-  metrics: [] as MetricDef[],
+  /** 自定义评测器模式下的自由指标 */
+  customMetrics: [{ key: 'score', label: '得分', higherIsBetter: true, primary: true }] as MetricDef[],
+  /** 标准勾选模式下的已选指标 key、主指标、面板与参数 */
+  checkedMetricKeys: [] as string[],
+  stdPrimaryKey: '',
+  enabledPanels: [] as string[],
+  params: {} as Record<string, string | number | boolean>,
   perf: true,
 })
+
 const ds = computed(() => dsList.value?.items.find((d) => d.id === f.datasetId))
 const matchedEvaluators = computed(() => (evList.value ?? []).filter((e) => !ds.value || e.task === ds.value.task))
-const plannedStd = computed(() => (ds.value ? (PLANNED_STANDARDS[ds.value.task] ?? null) : null))
 const selectedEvaluator = computed(() => (evList.value ?? []).find((e) => e.id === f.evaluatorId))
 const builtin = computed(() => !!ds.value && BUILTIN_TASKS.includes(ds.value.task))
+const plannedOnly = computed(() => Boolean(ds.value && PLANNED_STANDARDS[ds.value.task]))
+
+const currentStd = ref<EvalStandard | null>(null)
+const useStandardMode = computed(() => Boolean(currentStd.value && f.evaluatorKind !== 'custom'))
+
 watch(
   [ds, evList],
-  ([d]) => {
-    if (!d) return
+  async ([d]) => {
+    if (!d) {
+      currentStd.value = null
+      return
+    }
     f.datasetVersion = d.test?.versions[0].version ?? ''
     const firstReady = (evList.value ?? []).find((e) => e.task === d.task && e.status === 'ready')
-    if (firstReady && !f.evaluatorId) f.evaluatorId = firstReady.id
+    f.evaluatorId = firstReady ? firstReady.id : ''
     f.evaluatorKind = firstReady ? 'builtin' : BUILTIN_TASKS.includes(d.task) ? 'builtin' : 'custom'
-    f.metrics = JSON.parse(JSON.stringify(firstReady?.supportedMetrics ?? PRESETS[d.task] ?? [{ key: 'score', label: '得分', higherIsBetter: true, primary: true }]))
     if (!f.name && d.test) f.name = `${d.name.split('-')[0]}-${d.test.versions[0].version.replace('.0', '')}`
+
+    const std = await getStandard(d.task)
+    currentStd.value = std
+    if (std) {
+      const keys = std.metrics.map(stdMetricKey)
+      f.checkedMetricKeys = [...keys]
+      const firstPrimary = std.metrics.find((m) => m.primary_ok) ?? std.metrics[0]
+      f.stdPrimaryKey = firstPrimary ? stdMetricKey(firstPrimary) : ''
+      f.enabledPanels = (std.panels ?? []).map((p) => p.id)
+      const pInit: Record<string, string | number | boolean> = {}
+      for (const p of std.params ?? []) pInit[p.key] = p.default
+      f.params = pInit
+    } else {
+      f.checkedMetricKeys = []
+      f.stdPrimaryKey = ''
+      f.enabledPanels = []
+      f.params = {}
+    }
   },
   { immediate: true },
 )
-watch(selectedEvaluator, (ev) => {
-  if (ev) f.metrics = JSON.parse(JSON.stringify(ev.supportedMetrics))
+
+function toggleStdMetric(key: string) {
+  const idx = f.checkedMetricKeys.indexOf(key)
+  if (idx >= 0) {
+    if (f.checkedMetricKeys.length <= 1) return toast('至少保留 1 个评测指标', 'info')
+    f.checkedMetricKeys.splice(idx, 1)
+    if (f.stdPrimaryKey === key && currentStd.value) {
+      const nextPrimary = currentStd.value.metrics.find((m) => f.checkedMetricKeys.includes(stdMetricKey(m)) && m.primary_ok)
+      f.stdPrimaryKey = nextPrimary ? stdMetricKey(nextPrimary) : f.checkedMetricKeys[0] ?? ''
+    }
+  } else {
+    f.checkedMetricKeys.push(key)
+  }
+}
+
+function togglePanel(id: string) {
+  const idx = f.enabledPanels.indexOf(id)
+  if (idx >= 0) f.enabledPanels.splice(idx, 1)
+  else f.enabledPanels.push(id)
+}
+
+const resolvedMetrics = computed<MetricDef[]>(() => {
+  if (useStandardMode.value && currentStd.value) {
+    return currentStd.value.metrics
+      .filter((sm) => f.checkedMetricKeys.includes(stdMetricKey(sm)))
+      .map((sm) => stdMetricToDef(sm, stdMetricKey(sm) === f.stdPrimaryKey))
+  }
+  return f.customMetrics
 })
+
+const customPrimaryKey = computed({
+  get: () => f.customMetrics.find((m) => m.primary)?.key ?? '',
+  set: (k) => f.customMetrics.forEach((m) => (m.primary = m.key === k)),
+})
+
 const evaluator = computed(() =>
   selectedEvaluator.value
     ? { name: selectedEvaluator.value.id, version: selectedEvaluator.value.version }
     : f.evaluatorKind === 'builtin'
       ? {
           name: `builtin-${ds.value?.task === 'image-classification' ? 'classification' : ds.value?.task === 'image-dehazing' ? 'dehaze-psnr-ssim' : ds.value?.task === 'ocr' ? 'ocr-cer' : ds.value?.task === 'object-detection' ? 'coco-detection' : 'semantic-seg'}`,
-          version: 'v2.0.1',
+          version: currentStd.value?.version ? `v${currentStd.value.version}` : 'v1.0.0',
         }
       : { name: `${user.value.orgId ?? 'Admin'}/custom-evaluator`, version: 'v0.1.0' },
 )
-const primaryKey = computed({
-  get: () => f.metrics.find((m) => m.primary)?.key ?? '',
-  set: (k) => f.metrics.forEach((m) => (m.primary = m.key === k)),
-})
-/** 卡片标题与说明保持简短：标题不必带「评测基准」字样，说明一句话、可不填 */
+
 const TITLE_MAX = 20
 const DESC_MAX = 40
-const valid = computed(() => ds.value && !!ds.value.test && /^[a-z0-9][a-z0-9-]{1,48}$/.test(f.name) && f.displayName.trim() && f.displayName.trim().length <= TITLE_MAX && f.description.trim().length <= DESC_MAX && f.metrics.length && primaryKey.value && f.metrics.every((m) => m.key && m.label) && (f.evaluatorKind === 'builtin' || f.script))
+const valid = computed(() => {
+  const hasPrimary = resolvedMetrics.value.some((m) => m.primary)
+  const metricsOk = resolvedMetrics.value.length > 0 && hasPrimary && resolvedMetrics.value.every((m) => m.key && m.label)
+  return Boolean(
+    ds.value &&
+      ds.value.test &&
+      /^[a-z0-9][a-z0-9-]{1,48}$/.test(f.name) &&
+      f.displayName.trim() &&
+      f.displayName.trim().length <= TITLE_MAX &&
+      f.description.trim().length <= DESC_MAX &&
+      metricsOk &&
+      (f.evaluatorKind === 'builtin' || f.script),
+  )
+})
 const submitting = ref(false)
 
 async function submit() {
@@ -125,11 +178,14 @@ async function submit() {
       datasetVersion: f.datasetVersion,
       evaluator: evaluator.value.name,
       evaluatorVersion: evaluator.value.version,
-      metrics: [...f.metrics, ...(f.perf ? perfMetrics(ds.value?.task) : [])],
+      metrics: [...resolvedMetrics.value, ...(f.perf ? perfMetrics(ds.value?.task) : [])],
+      enabledPanels: useStandardMode.value ? [...f.enabledPanels] : undefined,
+      params: useStandardMode.value ? { ...f.params } : undefined,
+      standardVersion: currentStd.value?.version ?? null,
       org: ds.value.org,
       evaluatorScript: f.evaluatorKind === 'custom' ? f.script?.file : undefined,
     })
-    toast('评测基准已创建（可直接发起真实评测）')
+    toast('评测基准已创建')
     router.push(`/benchmarks/${b.id}`)
   } catch (e) {
     toast(e instanceof ApiError ? e.message : '创建失败', 'error')
@@ -156,7 +212,7 @@ function fillExample() {
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
         <h1 class="flex items-center gap-2 text-2xl font-semibold text-gray-900 dark:text-white"><Trophy class="size-6 text-amber-500" />新建评测基准</h1>
-        <p class="mt-1 text-sm text-gray-500">绑定一个真实数据集测试集版本 + 内置/自定义评测器 + 指标配置。创建后即可立即对任意同任务算法发起真实评测。</p>
+        <p class="mt-1 text-sm text-gray-500">选择数据集后自动加载所属评测标准，勾选指标、主指标、可视化面板与参数即可完成配置。</p>
       </div>
       <button v-if="can.createBenchmark" type="button" class="btn-default shrink-0" @click="fillExample">
         <Sparkles class="size-4 text-amber-500" />一键填写示例基准
@@ -171,7 +227,9 @@ function fillExample() {
             <label class="label" for="b-ds">数据集</label>
             <select id="b-ds" v-model="f.datasetId" class="input" required>
               <option value="" disabled>选择数据集…</option>
-              <option v-for="d in dsList?.items" :key="d.id" :value="d.id" :disabled="!d.test">{{ d.id }}（{{ TASKS[d.task].label }}）{{ d.test ? '' : ' · 未上传测试集' }}</option>
+              <option v-for="d in dsList?.items" :key="d.id" :value="d.id" :disabled="!d.test">
+                {{ d.id }}（{{ TASKS[d.task].label }}）{{ d.test ? '' : ' · 未上传测试集' }}
+              </option>
             </select>
           </div>
           <div>
@@ -181,6 +239,7 @@ function fillExample() {
             </select>
           </div>
         </div>
+
         <div class="grid gap-4 sm:grid-cols-2">
           <div>
             <label class="label" for="b-name">基准 ID</label>
@@ -188,79 +247,187 @@ function fillExample() {
           </div>
           <div>
             <label class="label" for="b-dn">显示名称</label>
-            <input id="b-dn" v-model="f.displayName" class="input" :maxlength="TITLE_MAX" placeholder="如：猫狗识别、场站功率预测" aria-describedby="b-dn-hint" />
-            <p id="b-dn-hint" class="hint">简短即可，不必写「评测基准」；最多 {{ TITLE_MAX }} 字（{{ f.displayName.trim().length }}/{{ TITLE_MAX }}）</p>
+            <input id="b-dn" v-model="f.displayName" class="input" :maxlength="TITLE_MAX" placeholder="如：猫狗识别、场站功率预测" />
+            <p class="hint">最多 {{ TITLE_MAX }} 字（{{ f.displayName.trim().length }}/{{ TITLE_MAX }}）</p>
           </div>
         </div>
+
         <div>
           <label class="label" for="b-desc">一句话说明 <span class="font-normal text-gray-400">（可选）</span></label>
-          <input id="b-desc" v-model="f.description" class="input" :maxlength="DESC_MAX" placeholder="如：4,993 张真实猫狗照片" aria-describedby="b-desc-hint" />
-          <p id="b-desc-hint" class="hint">显示在评测基准卡片上；不填则显示数据集名称。数据集、评测器和指标口径会自动展示在基准详情页，不用写进说明</p>
+          <input id="b-desc" v-model="f.description" class="input" :maxlength="DESC_MAX" placeholder="如：4,993 张测试样本" />
         </div>
 
         <div v-if="ds">
-          <span class="label">评测器</span>
+          <span class="label">评测标准与评测器</span>
+          <div v-if="currentStd" class="mb-2.5 rounded-lg border border-brand-100 bg-brand-50/40 px-3 py-2 text-xs dark:border-brand-900/50 dark:bg-brand-950/30">
+            <span class="font-medium text-gray-900 dark:text-white">{{ currentStd.title }}</span>
+            <span class="mono ml-1.5 text-gray-500">v{{ currentStd.version }}</span>
+            <p class="mt-0.5 text-gray-600 dark:text-gray-400">{{ currentStd.summary }}</p>
+          </div>
+
           <select v-if="matchedEvaluators.length" v-model="f.evaluatorId" class="input mb-2" aria-label="选择已配置的评测器">
             <option v-for="e in matchedEvaluators" :key="e.id" :value="e.id" :disabled="e.status !== 'ready'">
               {{ e.name }}（{{ e.id }}@{{ e.version }}）{{ e.status === 'ready' ? '' : e.status === 'uninitialized' ? ' · 待初始化' : ' · 已停用' }}
             </option>
           </select>
+
           <div v-if="!selectedEvaluator" class="grid gap-2 sm:grid-cols-2">
             <label class="flex cursor-pointer gap-2 rounded-lg border p-3 text-sm" :class="[f.evaluatorKind === 'builtin' ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-gray-200 dark:border-gray-700', !builtin ? 'cursor-not-allowed opacity-50' : '']">
               <input v-model="f.evaluatorKind" type="radio" value="builtin" :disabled="!builtin" class="mt-0.5 accent-brand-600" />
-              <span><span class="block font-medium">内置评测器</span><span class="text-xs text-gray-500">{{ builtin ? '分类 / 检测 / 分割，统一输出格式' : '该任务类型暂无内置评测器' }}</span></span>
+              <span><span class="block font-medium">标准内置评测器</span><span class="text-xs text-gray-500">按评测标准目录勾选指标与面板</span></span>
             </label>
             <label class="flex cursor-pointer gap-2 rounded-lg border p-3 text-sm" :class="f.evaluatorKind === 'custom' ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-gray-200 dark:border-gray-700'">
               <input v-model="f.evaluatorKind" type="radio" value="custom" class="mt-0.5 accent-brand-600" />
-              <span><span class="block font-medium">自定义评测器</span><span class="text-xs text-gray-500">上传评测脚本，在隔离容器中运行</span></span>
+              <span><span class="block font-medium">自定义评测器</span><span class="text-xs text-gray-500">上传遵守 S6 契约的 evaluator.py</span></span>
             </label>
           </div>
+
           <div v-if="!selectedEvaluator && f.evaluatorKind === 'custom'" class="mt-3 space-y-2">
             <div class="flex items-center justify-between text-xs">
-              <span class="text-gray-500">需实现 <code class="mono">evaluate(predictions, ground_truth) -&gt; dict</code></span>
+              <span class="text-gray-500">支持声明 <code class="mono">METRICS</code> / <code class="mono">PANELS</code> 并实现 <code class="mono">evaluate()</code></span>
               <a href="/real-api/templates/evaluator" class="inline-flex items-center gap-1 text-brand-600 hover:underline dark:text-brand-400">
                 <Download class="size-3.5" />下载 evaluator.py 模板
               </a>
             </div>
-            <FakeUpload v-model="f.script" accept=".py" label="上传自定义评测器脚本 (evaluator.py)" hint="上传后由后端真实加载执行评测" />
+            <FakeUpload v-model="f.script" accept=".py" label="上传自定义评测器脚本 (evaluator.py)" hint="上传时将执行导入、声明与样例冒烟三项检查" />
           </div>
-          <p class="hint">将使用 <code class="mono">{{ evaluator.name }}@{{ evaluator.version }}</code></p>
-          <p v-if="plannedStd && !(f.evaluatorKind === 'custom' && f.script)" class="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
-            {{ TASKS[ds.task].label }}的内置评测器尚未接入真实后端：上传自定义评测器脚本时由后端真实执行，否则评测结果为前端模拟。指标按规划标准预填，口径见基准的「评测规则」页。
+          <p v-if="plannedOnly && !(f.evaluatorKind === 'custom' && f.script)" class="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+            {{ TASKS[ds.task].label }}目前采用规划标准，未上传自定义脚本时将以演示模式计算。
           </p>
         </div>
 
-        <div v-if="ds">
+        <!-- S4：标准勾选式指标配置（替代手填 key） -->
+        <div v-if="ds && useStandardMode && currentStd" class="space-y-4">
+          <div>
+            <div class="mb-2 flex items-center justify-between">
+              <span class="label mb-0">评测指标（从标准目录勾选）</span>
+              <span class="text-xs text-gray-400">已有成绩后自动冻结</span>
+            </div>
+            <div class="divide-y divide-gray-100 rounded-lg border border-gray-200 dark:divide-gray-800 dark:border-gray-700">
+              <div
+                v-for="sm in currentStd.metrics"
+                :key="stdMetricKey(sm)"
+                class="flex items-start gap-3 px-3 py-2.5 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  class="mt-0.5 size-4 accent-brand-600"
+                  :checked="f.checkedMetricKeys.includes(stdMetricKey(sm))"
+                  @change="toggleStdMetric(stdMetricKey(sm))"
+                />
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-medium text-gray-900 dark:text-white">{{ sm.label }}</span>
+                    <code class="mono text-[11px] text-gray-400">{{ stdMetricKey(sm) }}</code>
+                    <span class="chip text-[10px]">{{ sm.higher_is_better ? '越高越好' : '越低越好' }}{{ sm.unit ? ` · ${sm.unit}` : '' }}</span>
+                    <span v-if="sm.requires_output" class="chip text-[10px]">需输出 {{ sm.requires_output }}</span>
+                  </div>
+                  <p v-if="sm.desc" class="mt-0.5 text-xs text-gray-500">{{ sm.desc }}</p>
+                </div>
+                <label
+                  v-if="sm.primary_ok && f.checkedMetricKeys.includes(stdMetricKey(sm))"
+                  class="inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs text-amber-700 dark:text-amber-300"
+                >
+                  <input v-model="f.stdPrimaryKey" type="radio" :value="stdMetricKey(sm)" class="accent-amber-500" />
+                  主指标
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- 可视化面板勾选 -->
+          <div v-if="currentStd.panels?.length">
+            <div class="mb-2 flex items-center justify-between">
+              <span class="label mb-0">可视化面板</span>
+              <span class="text-xs text-gray-400">不影响排名，后续可随时调整</span>
+            </div>
+            <div class="grid gap-2 sm:grid-cols-2">
+              <label
+                v-for="p in currentStd.panels"
+                :key="p.id"
+                class="flex cursor-pointer items-start gap-2 rounded-lg border border-gray-200 p-2.5 text-xs hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800/40"
+              >
+                <input
+                  type="checkbox"
+                  class="mt-0.5 size-3.5 accent-brand-600"
+                  :checked="f.enabledPanels.includes(p.id)"
+                  @change="togglePanel(p.id)"
+                />
+                <span class="min-w-0 flex-1">
+                  <span class="flex items-center gap-1.5 font-medium text-gray-800 dark:text-gray-200">
+                    <span class="truncate">{{ p.title }}</span>
+                    <span v-if="p.exposes_test_data" class="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-50 px-1 py-0.2 text-[10px] text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
+                      <Lock class="size-2.5" />厂商不可见
+                    </span>
+                  </span>
+                  <span v-if="p.desc" class="mt-0.5 block text-[11px] text-gray-500">{{ p.desc }}</span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <!-- 评测参数配置 -->
+          <div v-if="currentStd.params?.length">
+            <span class="label">评测参数</span>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div v-for="p in currentStd.params" :key="p.key" class="rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+                <label class="text-xs font-medium text-gray-800 dark:text-gray-200" :for="`sp-${p.key}`">{{ p.label }}</label>
+                <select v-if="p.choices?.length" :id="`sp-${p.key}`" v-model="f.params[p.key]" class="input mt-1">
+                  <option v-for="c in p.choices" :key="String(c)" :value="c">{{ c }}</option>
+                </select>
+                <input
+                  v-else-if="p.type === 'int' || p.type === 'float'"
+                  :id="`sp-${p.key}`"
+                  v-model.number="f.params[p.key]"
+                  type="number"
+                  :step="p.type === 'int' ? 1 : 'any'"
+                  :min="p.min ?? undefined"
+                  :max="p.max ?? undefined"
+                  class="input mono mt-1"
+                />
+                <input v-else :id="`sp-${p.key}`" v-model="f.params[p.key]" class="input mt-1" />
+                <p v-if="p.desc" class="mt-1 text-[11px] text-gray-500">{{ p.desc }}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 自定义评测器：保留自由指标编辑 -->
+        <div v-else-if="ds">
           <div class="mb-2 flex items-center justify-between">
-            <span class="label mb-0">指标配置</span>
-            <button type="button" class="btn-ghost text-xs" @click="f.metrics.push({ key: '', label: '', higherIsBetter: true })"><Plus class="size-3.5" />添加指标</button>
+            <span class="label mb-0">自定义指标配置</span>
+            <button type="button" class="btn-ghost text-xs" @click="f.customMetrics.push({ key: '', label: '', higherIsBetter: true })"><Plus class="size-3.5" />添加指标</button>
           </div>
           <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-700">
             <table class="table-base">
               <thead><tr><th>主指标</th><th>键</th><th>名称</th><th>单位</th><th>方向</th><th></th></tr></thead>
               <tbody>
-                <tr v-for="(m, i) in f.metrics" :key="i">
-                  <td><input v-model="primaryKey" type="radio" :value="m.key" class="accent-amber-500" :aria-label="`设 ${m.label} 为主指标`" /></td>
-                  <td><input v-model.trim="m.key" class="input mono py-1" aria-label="指标键" /></td>
-                  <td><input v-model="m.label" class="input py-1" aria-label="指标名称" /></td>
-                  <td><input v-model="m.unit" class="input w-16 py-1" aria-label="单位" /></td>
+                <tr v-for="(m, i) in f.customMetrics" :key="i">
+                  <td><input v-model="customPrimaryKey" type="radio" :value="m.key" class="accent-amber-500" /></td>
+                  <td><input v-model.trim="m.key" class="input mono py-1" /></td>
+                  <td><input v-model="m.label" class="input py-1" /></td>
+                  <td><input v-model="m.unit" class="input w-16 py-1" /></td>
                   <td>
-                    <select v-model="m.higherIsBetter" class="input py-1" aria-label="方向">
+                    <select v-model="m.higherIsBetter" class="input py-1">
                       <option :value="true">越高越好</option>
                       <option :value="false">越低越好</option>
                     </select>
                   </td>
-                  <td><button type="button" class="btn-ghost px-1.5" aria-label="删除指标" @click="f.metrics.splice(i, 1)"><Trash2 class="size-3.5" /></button></td>
+                  <td><button v-if="f.customMetrics.length > 1" type="button" class="btn-ghost px-1.5" @click="f.customMetrics.splice(i, 1)"><Trash2 class="size-3.5 text-gray-400" /></button></td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <label class="mt-3 flex items-center gap-2 text-sm"><input v-model="f.perf" type="checkbox" class="size-4 accent-brand-600" />同时记录{{ latencyLabel(ds?.task) }}与峰值显存</label>
         </div>
+
+        <label v-if="ds" class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+          <input v-model="f.perf" type="checkbox" class="size-4 accent-brand-600" />
+          同时记录平台性能指标（{{ latencyLabel(ds.task) }}、峰值显存）
+        </label>
 
         <div class="flex justify-end gap-2 border-t border-gray-100 pt-4 dark:border-gray-800">
           <button type="button" class="btn-default" @click="router.back()">取消</button>
-          <button type="submit" class="btn-brand" :disabled="!valid || submitting">{{ submitting ? '创建中…' : '创建评测基准' }}</button>
+          <button type="submit" class="btn-primary" :disabled="!valid || submitting">{{ submitting ? '创建中…' : '创建评测基准' }}</button>
         </div>
       </form>
     </StateView>

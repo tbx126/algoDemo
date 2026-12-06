@@ -33,6 +33,7 @@ import power_lgbm_direct
 import power_lgbm_hybrid
 import power_registry
 from eval_lock import EVAL_LOCK
+from standards.panels import build_pf_panels
 from standards.validation import validate_metrics
 
 ROOT = Path(__file__).resolve().parent
@@ -287,6 +288,7 @@ def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
                         "durationSec": res["durationSec"],
                         "latencyMs": res["latencyMs"],
                         "peakGpuMemGB": peak_gb,
+                        "panels": build_pf_panels(res["vizPowerForecast"], m, algo_id),
                         "isLatestValid": True,
                         "vizPowerForecast": {**res["vizPowerForecast"], "bestEpoch": state.get("best_epoch")},
                     })
