@@ -1,12 +1,5 @@
 """
 服务器故障检测标准（server-fault）的统一 API：数据集、评测基准、算法卡片、评测任务与推理
-
-  - 数据集：自动发现 backend/data/*/meta.json 中 task == "server-fault" 的标准数据集
-  - 算法：ALGORITHM_MODULES 中实现了 server_fault_std 算法接口的模块
-  - 评测：任意标准算法 × 任意标准评测基准，统一由 server_fault_std.evaluate 计算（同一套指标与图表）
-
-server.py 只需：include_router(router_sf)（在通用 /real-api/algorithms/Admin/{algo_name}/infer 之前）、
-bootstrap 合并 bootstrap_sf()、/real-api/evals 优先调用 trigger_eval_sf()、评测列表 / 详情合并 list_evals_sf() / find_eval_sf()。
 """
 from __future__ import annotations
 
@@ -14,23 +7,30 @@ import csv
 import io
 import json
 import threading
-from datetime import datetime, timedelta, timezone
+import time
 from pathlib import Path
 from types import ModuleType
 from typing import Literal
 
-import hashlib
-
 import numpy as np
 import torch
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
 
+import server_fault_std as std
 import server_fault_tcn
 from eval_lock import EVAL_LOCK
-from standards.panels import build_sf_panels
 from standards.validation import validate_metrics
-import server_fault_std as std
+from std_api_common import (
+    EvalStore,
+    cached_digest,
+    cached_sha256_short,
+    collect_benchmarks,
+    discover_std_datasets,
+    iso_now,
+    register_common_dataset_routes,
+    resolve_train_sample,
+    safe_name,
+)
 
 ROOT = Path(__file__).resolve().parent
 DATA_ROOT = ROOT / "data"
@@ -42,87 +42,37 @@ ALGORITHM_MODULES: list[ModuleType] = [server_fault_tcn]
 ALGOS: dict[str, ModuleType] = {m.ALGO_ID: m for m in ALGORITHM_MODULES}
 
 router_sf = APIRouter()
-_LOCK = threading.Lock()
-_TZ = timezone(timedelta(hours=8))
-
-
-def _now() -> str:
-    return datetime.now(_TZ).isoformat(timespec="seconds")
-
-
-_HASH_CACHE: dict[tuple[tuple[str, int, int], ...], str] = {}
+_STORE = EvalStore(EVALS_PATH, "ev-sf-")
 _DATASET_CACHE: dict[tuple[str, int, int], dict] = {}
-_EVALS_CACHE: tuple[int, int, list[dict]] | None = None
+_load_evals = _STORE.load
+_save_evals = _STORE.save
 
 
-def _file_sig(p: Path) -> tuple[str, int, int]:
-    if not p.exists():
-        return (str(p), -1, -1)
-    st = p.stat()
-    return (str(p), st.st_mtime_ns, st.st_size)
+def _update(eval_id: str, log: str | None = None, **fields) -> None:
+    with _STORE.lock:
+        evals = _load_evals()
+        for r in evals:
+            if r["id"] == eval_id:
+                r.update(fields)
+                if log:
+                    r["logs"].append(log)
+        _save_evals(evals)
 
 
-def _digest(mod: ModuleType) -> str:
-    """构建产物摘要：算法代码 + 权重文件的 SHA-256"""
-    paths = (Path(mod.__file__), mod.WEIGHT_PATH)
-    key = tuple(_file_sig(p) for p in paths)
-    cached = _HASH_CACHE.get(key)
-    if cached is not None:
-        return cached
-    h = hashlib.sha256()
-    for p in paths:
-        if p.exists():
-            h.update(p.read_bytes())
-    val = "sha256:" + h.hexdigest()
-    _HASH_CACHE[key] = val
-    return val
-
-
-def _weights_hash(mod: ModuleType) -> str:
-    if not mod.WEIGHT_PATH.exists():
-        return ""
-    key = (_file_sig(mod.WEIGHT_PATH),)
-    cached = _HASH_CACHE.get(key)
-    if cached is not None:
-        return cached
-    val = "sha256:" + hashlib.sha256(mod.WEIGHT_PATH.read_bytes()).hexdigest()[:16]
-    _HASH_CACHE[key] = val
-    return val
-
-
-# ================================================================== 数据集与基准发现
 def discover_datasets() -> dict[str, Path]:
-    out: dict[str, Path] = {}
-    if DATA_ROOT.exists():
-        for d in sorted(DATA_ROOT.iterdir()):
-            meta = std.read_meta(d) if d.is_dir() else None
-            if meta:
-                out[meta["id"]] = d
-    return out
+    return discover_std_datasets(DATA_ROOT, std.read_meta)
 
 
 DATASETS = discover_datasets()
 
 
 def _benchmarks() -> dict[str, tuple[dict, Path]]:
-    out = {}
-    for ds_id, d in DATASETS.items():
-        meta = std.read_meta(d)
-        if meta and meta.get("benchmark"):
-            out[meta["benchmark"]["id"]] = (meta, d)
-    return out
-
-
-def _safe_name(filename: str) -> str:
-    if "/" in filename or "\\" in filename or ".." in filename:
-        raise HTTPException(status_code=400, detail="非法文件名")
-    return filename
+    return collect_benchmarks(DATASETS, std.read_meta)
 
 
 def _part_rows(ds_id: str, d: Path, part: str, limit: int, balanced: bool = False) -> list[dict]:
     rows = std.read_labels(d, part)
     if balanced:
-        # 卡片预览：各状态轮流取样，避免前几条恰好都是「正常」
         by_label: dict[str, list[dict]] = {}
         for r in rows:
             by_label.setdefault(r["label"], []).append(r)
@@ -133,9 +83,7 @@ def _part_rows(ds_id: str, d: Path, part: str, limit: int, balanced: bool = Fals
                     mixed.append(lst.pop(0))
         rows = mixed
     out = []
-    for i, row in enumerate(rows):
-        if i >= limit:
-            break
+    for row in rows[:limit]:
         onset = int(row["onset_min"])
         where = f"第 {onset} 分钟起" if 0 <= onset < std.WINDOW else ("窗口后发生 · 含前兆" if onset >= std.WINDOW else "全程正常")
         out.append({
@@ -148,16 +96,14 @@ def _part_rows(ds_id: str, d: Path, part: str, limit: int, balanced: bool = Fals
 
 
 def _dataset_obj(ds_id: str, d: Path) -> dict:
-    meta_path = d / "meta.json"
-    readme_path = d / "README.md"
+    meta_path, readme_path = d / "meta.json", d / "README.md"
     cache_key = (
         ds_id,
         meta_path.stat().st_mtime_ns if meta_path.exists() else -1,
         readme_path.stat().st_mtime_ns if readme_path.exists() else -1,
     )
-    cached = _DATASET_CACHE.get(cache_key)
-    if cached is not None:
-        return cached
+    if cache_key in _DATASET_CACHE:
+        return _DATASET_CACHE[cache_key]
 
     meta = std.read_meta(d) or {}
     org, name = ds_id.split("/", 1)
@@ -222,49 +168,21 @@ def _benchmark_obj(meta: dict) -> dict:
     }
 
 
-# ================================================================== 评测任务
-def _load_evals() -> list[dict]:
-    if EVALS_PATH.exists():
-        try:
-            return json.loads(EVALS_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            return []
-    return []
-
-
-def _save_evals(evals: list[dict]) -> None:
-    EVALS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = EVALS_PATH.with_suffix(".tmp")
-    tmp.write_text(json.dumps(evals, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(EVALS_PATH)
-
-
-def _update(eval_id: str, log: str | None = None, **fields) -> None:
-    with _LOCK:
-        evals = _load_evals()
-        for r in evals:
-            if r["id"] == eval_id:
-                r.update(fields)
-                if log:
-                    r["logs"].append(log)
-        _save_evals(evals)
-
-
 def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
     mod = ALGOS[algo_id]
-    meta, d = _benchmarks()[bench_id]
+    _, d = _benchmarks()[bench_id]
     try:
-        _update(eval_id, status="running", startedAt=_now(), progress=5)
+        _update(eval_id, status="running", startedAt=iso_now(), progress=5)
         _update(eval_id, progress=10, log=f"[runner] 加载 {algo_id}@v1.0.0（{mod.device_label()}），按服务器故障检测标准接口 predict_batch 调用")
         state = mod.load_state() or {}
         uses_gpu = torch.cuda.is_available() and not mod.device_label().startswith("CPU")
-        with EVAL_LOCK:  # 与其他标准的评测串行执行，显存峰值只计本次评测
+        with EVAL_LOCK:
             if uses_gpu:
                 torch.cuda.reset_peak_memory_stats()
             res = std.evaluate(mod.predict_batch, d, history=state.get("history"), say=lambda p, m: _update(eval_id, progress=p, log=m))
             peak_gb = round(torch.cuda.max_memory_allocated() / 1024 ** 3, 3) if uses_gpu else None
-        m, warnings = validate_metrics(std.TASK, res["metrics"])  # 缺失 / NaN 等不合格时抛异常，评测判为 failed
-        with _LOCK:
+        m, warnings = validate_metrics(std.TASK, res["metrics"])
+        with _STORE.lock:
             evals = _load_evals()
             for r in evals:
                 if r["id"] != eval_id and r["algorithmId"] == algo_id and r["benchmarkId"] == bench_id:
@@ -274,7 +192,7 @@ def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
                     r.update({
                         "status": "succeeded",
                         "progress": 100,
-                        "finishedAt": _now(),
+                        "finishedAt": iso_now(),
                         "metrics": m,
                         "perClass": res["perClass"],
                         "perClassLabel": res["perClassLabel"],
@@ -282,14 +200,13 @@ def _run_eval(eval_id: str, algo_id: str, bench_id: str) -> None:
                         "latencyMs": res["latencyMs"],
                         "peakGpuMemGB": peak_gb,
                         "isLatestValid": True,
-                        "panels": build_sf_panels(res["vizServerFault"], m, algo_id),
                         "vizServerFault": {**res["vizServerFault"], "bestEpoch": state.get("best_epoch")},
                     })
                     r["logs"].extend(warnings)
                     r["logs"].append("[done] 真实评测完成：" + "，".join(f"{x['label']}={m[x['key']]}{'' if x['unit'] == '分钟' else '%'}" for x in std.METRICS if x["key"] in m))
             _save_evals(evals)
     except Exception as exc:  # noqa: BLE001
-        _update(eval_id, status="failed", finishedAt=_now(), error=str(exc), log=f"[error] 评测失败：{exc}")
+        _update(eval_id, status="failed", finishedAt=iso_now(), error=str(exc), log=f"[error] 评测失败：{exc}")
 
 
 def trigger_eval_sf(algorithm_id: str, algo_version: str, benchmark_id: str, submitted_by: str) -> dict | None:
@@ -301,8 +218,8 @@ def trigger_eval_sf(algorithm_id: str, algo_version: str, benchmark_id: str, sub
         raise HTTPException(status_code=400, detail="算法与评测基准必须都符合服务器故障检测标准（server-fault）")
     mod = ALGOS[algorithm_id]
     meta, _ = benches[benchmark_id]
-    with _LOCK:
-        evals = _load_evals()
+    with _STORE.lock:
+        evals = _STORE.load()
         eval_id = f"ev-sf-{1001 + len(evals)}"
         run = {
             "id": eval_id,
@@ -312,10 +229,10 @@ def trigger_eval_sf(algorithm_id: str, algo_version: str, benchmark_id: str, sub
             "status": "queued",
             "progress": 0,
             "submittedBy": submitted_by,
-            "submittedAt": _now(),
+            "submittedAt": iso_now(),
             "metrics": {},
-            "imageDigest": _digest(mod),
-            "weightsHash": _weights_hash(mod),
+            "imageDigest": cached_digest(Path(mod.__file__), mod.WEIGHT_PATH),
+            "weightsHash": cached_sha256_short(mod.WEIGHT_PATH),
             "evaluatorVersion": EVALUATOR_VERSION,
             "params": {"standard": std.TASK, "window_minutes": std.WINDOW, "threshold": 0.5, "min_fault_run": std.MIN_FAULT_RUN},
             "hardware": mod.device_label(),
@@ -324,41 +241,23 @@ def trigger_eval_sf(algorithm_id: str, algo_version: str, benchmark_id: str, sub
             "logs": [f"[scheduler] 真实评测任务 {eval_id} 已入队：{algorithm_id}@{algo_version} × {benchmark_id}（{meta['id']}）"],
         }
         evals.insert(0, run)
-        _save_evals(evals)
+        _STORE.save(evals)
     threading.Thread(target=_run_eval, args=(eval_id, algorithm_id, benchmark_id), daemon=True).start()
     return run
 
 
 def list_evals_sf() -> list[dict]:
-    return _load_evals()
+    return _STORE.load()
 
 
 def find_eval_sf(eval_id: str) -> dict | None:
-    if not eval_id.startswith("ev-sf-"):
-        return None
-    return next((r for r in _load_evals() if r["id"] == eval_id), None)
+    return _STORE.find(eval_id)
 
 
 def ensure_matrix_evals_sf() -> None:
-    """启动时补齐「全部标准算法 × 全部标准基准」中还没有成功评测的组合（后台依次执行）"""
-    def worker():
-        done = {(r["algorithmId"], r["benchmarkId"]) for r in _load_evals() if r.get("status") in ("succeeded", "running", "queued")}
-        for algo_id, mod in ALGOS.items():
-            if not mod.WEIGHT_PATH.exists():
-                continue
-            for bench_id in _benchmarks():
-                if (algo_id, bench_id) not in done:
-                    run = trigger_eval_sf(algo_id, "v1.0.0", bench_id, "admin")
-                    while True:  # 依次执行，避免同时占用 GPU
-                        cur = find_eval_sf(run["id"]) if run else None
-                        if not cur or cur["status"] in ("succeeded", "failed"):
-                            break
-                        threading.Event().wait(0.3)
-
-    threading.Thread(target=worker, daemon=True).start()
+    _STORE.ensure_matrix_evals(ALGOS, _benchmarks, trigger_eval_sf)
 
 
-# ================================================================== 算法卡片
 def _algorithm_obj(mod: ModuleType, evals: list[dict], benches: dict) -> dict:
     card = mod.CARD
     state = mod.load_state() or {}
@@ -371,9 +270,10 @@ def _algorithm_obj(mod: ModuleType, evals: list[dict], benches: dict) -> dict:
             m = ev["metrics"]
             cell = lambda k: f"{m[k]}" if k in m else "—"  # noqa: E731
             rows.append(f"| {meta['benchmark']['displayName']} | {cell('fault_f1')} | {cell('fault_auc')} | {cell('state_macro_f1')} | {cell('false_alarm_rate')} | {cell('warn_auc')} |")
-    table = ""
-    if rows:
-        table = "\n## 标准评测结果（服务器故障检测标准，同一评测器）\n\n| 评测基准 | 故障检测 F1 % | 故障 AUC % | 类型 Macro-F1 % | 误报率 % | 预警 AUC % |\n| --- | --- | --- | --- | --- | --- |\n" + "\n".join(rows) + "\n"
+    table = (
+        "\n## 标准评测结果（服务器故障检测标准，同一评测器）\n\n| 评测基准 | 故障检测 F1 % | 故障 AUC % | 类型 Macro-F1 % | 误报率 % | 预警 AUC % |\n| --- | --- | --- | --- | --- | --- |\n" + "\n".join(rows) + "\n"
+        if rows else ""
+    )
     readme = card["readme"].rstrip() + "\n" + table
     algo_yaml = f"""name: {card['name']}
 version: v1.0.0
@@ -416,8 +316,8 @@ runtime: Python 3.12 · PyTorch 2.x · NumPy
             "createdAt": trained,
             "createdBy": "admin",
             "changelog": card["changelog"],
-            "imageDigest": _digest(mod),
-            "weightsHash": _weights_hash(mod),
+            "imageDigest": cached_digest(Path(mod.__file__), mod.WEIGHT_PATH),
+            "weightsHash": cached_sha256_short(mod.WEIGHT_PATH),
             "weightsSize": wbytes,
             "baseImage": "pytorch/pytorch:2.4.1-cuda12.4-cudnn9-runtime",
             "gpuMem": card.get("gpuMem", 0.1),
@@ -430,22 +330,9 @@ runtime: Python 3.12 · PyTorch 2.x · NumPy
     }
 
 
-def _load_evals_cached() -> list[dict]:
-    """只读场景（bootstrap 等）按文件 mtime/size 缓存解析结果。"""
-    global _EVALS_CACHE
-    if not EVALS_PATH.exists():
-        return []
-    st = EVALS_PATH.stat()
-    if _EVALS_CACHE and _EVALS_CACHE[0] == st.st_mtime_ns and _EVALS_CACHE[1] == st.st_size:
-        return _EVALS_CACHE[2]
-    data = _load_evals()
-    _EVALS_CACHE = (st.st_mtime_ns, st.st_size, data)
-    return data
-
-
 def bootstrap_sf() -> dict:
     benches = _benchmarks()
-    evals = _load_evals_cached()
+    evals = _STORE.load_cached()
     return {
         "algorithms": [_algorithm_obj(m, evals, benches) for m in ALGORITHM_MODULES if m.WEIGHT_PATH.exists()],
         "datasets": [_dataset_obj(i, d) for i, d in DATASETS.items()],
@@ -454,10 +341,7 @@ def bootstrap_sf() -> dict:
     }
 
 
-# ================================================================== 推理
 def _infer(mod: ModuleType, raw: np.ndarray, source: str, gt: list[int] | None, warn_gt: list[int] | None, dataset_id: str | None, spec: dict) -> dict:
-    import time
-
     t0 = time.perf_counter()
     out = mod.predict_batch(raw[None], [spec])
     P = np.asarray(out["fault_prob"])[0]
@@ -494,16 +378,6 @@ def _infer(mod: ModuleType, raw: np.ndarray, source: str, gt: list[int] | None, 
     }
 
 
-def _resolve_sample(sample_path: str) -> tuple[str, Path, str]:
-    """sample_path 形如 /real-api/datasets/{org}/{name}/files/train/{file}；推理示例只允许训练集"""
-    parts = sample_path.split("?", 1)[0].strip("/").split("/")
-    if len(parts) >= 7 and parts[0] == "real-api" and parts[1] == "datasets" and parts[4] == "files":
-        ds_id = f"{parts[2]}/{parts[3]}"
-        if ds_id in DATASETS and parts[5] == "train":
-            return ds_id, DATASETS[ds_id], _safe_name(parts[6])
-    raise HTTPException(status_code=400, detail="示例只能取自标准数据集的训练集")
-
-
 def _make_infer_route(mod: ModuleType):
     async def endpoint(
         version: str = Form("v1.0.0"),
@@ -525,7 +399,7 @@ def _make_infer_route(mod: ModuleType):
             return _infer(mod, raw, file.filename or "upload.csv", None, None, None, spec)
         if not sample_path:
             raise HTTPException(status_code=400, detail="请上传标准遥测 CSV 或选择训练集示例")
-        ds_id, d, fname = _resolve_sample(sample_path)
+        ds_id, d, fname = resolve_train_sample(sample_path, DATASETS)
         rec = next((r for r in std.read_labels(d, "train") if Path(r["file_name"]).name == fname), None)
         if rec is None:
             raise HTTPException(status_code=404, detail="示例不存在")
@@ -540,28 +414,9 @@ for _mod in ALGORITHM_MODULES:
     router_sf.add_api_route(f"/real-api/algorithms/{_mod.ALGO_ID}/infer", _make_infer_route(_mod), methods=["POST"])
 
 
-# ================================================================== 数据集路由（每个标准数据集一组静态路径，避免遮挡自助上传数据集的通用路由）
-def _make_dataset_routes(ds_id: str, d: Path) -> None:
-    prefix = f"/real-api/datasets/{ds_id}"
-
-    def part(part: Literal["train", "test"], limit: int = 200):
-        meta = std.read_meta(d) or {}
-        return {"part": part, "columns": std.LABEL_COLUMNS, "total": meta.get(part, {}).get("files", 0), "rows": _part_rows(ds_id, d, part, max(1, min(limit, 500)))}
-
-    def file(part: Literal["train", "test"], filename: str):
-        path = d / part / "series" / _safe_name(filename)
-        if not path.exists():
-            raise HTTPException(status_code=404, detail="时序文件不存在")
-        return FileResponse(path, media_type="text/csv")
-
-    def download(part: Literal["train", "test"]):
-        zip_path = d / f"{d.name}-{part}-v1.0.zip"
-        if not zip_path.exists():
-            raise HTTPException(status_code=404, detail="数据集压缩包不存在")
-        return FileResponse(zip_path, media_type="application/zip", filename=zip_path.name)
-
+def _make_series_route(d: Path):
     def series(part: Literal["train", "test"], filename: str):
-        name = _safe_name(filename)
+        name = safe_name(filename)
         rec = next((r for r in std.read_labels(d, part) if Path(r["file_name"]).name == name), None)
         if rec is None:
             raise HTTPException(status_code=404, detail="样本不存在")
@@ -579,14 +434,17 @@ def _make_dataset_routes(ds_id: str, d: Path) -> None:
             "warnGt": json.loads(rec["warn_seq"]),
         }
 
-    router_sf.add_api_route(f"{prefix}/part/{{part}}", part, methods=["GET"])
-    router_sf.add_api_route(f"{prefix}/files/{{part}}/{{filename}}", file, methods=["GET"])
-    router_sf.add_api_route(f"{prefix}/download/{{part}}", download, methods=["GET"])
-    router_sf.add_api_route(f"{prefix}/series/{{part}}/{{filename}}", series, methods=["GET"])
+    return series
 
 
 for _ds_id, _d in DATASETS.items():
-    _make_dataset_routes(_ds_id, _d)
+    register_common_dataset_routes(
+        router_sf, _ds_id, _d,
+        read_meta_fn=std.read_meta,
+        label_columns=std.LABEL_COLUMNS,
+        part_rows_fn=_part_rows,
+        series_fn=_make_series_route(_d),
+    )
 
 
 @router_sf.get("/real-api/server-fault/samples")

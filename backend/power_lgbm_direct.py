@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import json
 import math
 import time
 from pathlib import Path
@@ -17,32 +16,26 @@ import lightgbm as lgb
 import numpy as np
 
 import power_forecast_std as pstd
+from power_lgbm_common import (
+    BASE_LGB_PARAMS,
+    MODEL_DIR,
+    ROOT,
+    apply_solar_night_mask,
+    device_label,
+    discover_train_dirs,
+    load_cached_models,
+    load_json_state,
+    save_weights_and_state,
+    time_split_indices,
+    train_kind_models,
+)
 
-ROOT = Path(__file__).resolve().parent
-DATA_ROOT = ROOT / "data"
-MODEL_DIR = ROOT / "models" / "power-forecast"
 STATE_PATH = ROOT / "state" / "power_lgbm_direct_state.json"
 WEIGHT_PATH = MODEL_DIR / "v1.0.0_power_lgbm_direct.lgb.json"
 CODE_PATH = Path(__file__).resolve()
 
 ALGO_ID = "Admin/power-lgbm-direct"
-VAL_DAYS = 20
-PURGE_DAYS = 2
-
-LGB_PARAMS = {
-    "objective": "regression",
-    "metric": "rmse",
-    "boosting_type": "gbdt",
-    "num_leaves": 31,
-    "learning_rate": 0.05,
-    "feature_fraction": 0.9,
-    "bagging_fraction": 0.8,
-    "bagging_freq": 5,
-    "min_data_in_leaf": 20,
-    "verbose": -1,
-    "seed": 2025,
-    "n_jobs": 4,
-}
+LGB_PARAMS = dict(BASE_LGB_PARAMS)
 NUM_BOOST_ROUND = 300
 
 CARD = {
@@ -78,20 +71,11 @@ CARD = {
 """,
 }
 
-_MODEL_CACHE: dict[str, lgb.Booster] | None = None
-
-
-def device_label() -> str:
-    return "CPU (LightGBM 4.x)"
+_MODEL_CACHE: dict[str, dict[str, lgb.Booster]] = {}
 
 
 def load_state() -> dict | None:
-    if STATE_PATH.exists():
-        try:
-            return json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            return None
-    return None
+    return load_json_state(STATE_PATH)
 
 
 def _build_features(raw: np.ndarray, specs: list[dict]) -> np.ndarray:
@@ -100,31 +84,13 @@ def _build_features(raw: np.ndarray, specs: list[dict]) -> np.ndarray:
     N, H, _ = raw.shape
     cap = np.array([s["capacity_mw"] for s in specs], dtype=np.float32)[:, None]
 
-    hour = raw[:, :, 0]
-    w_hist = raw[:, :, 1]
-    i_hist = raw[:, :, 2]
-    temp = raw[:, :, 3]
-    hum = raw[:, :, 4]
-    pres = raw[:, :, 5]
-    nwp_w = raw[:, :, 6]
-    nwp_i = raw[:, :, 7]
+    hour, w_hist, i_hist, temp, hum, pres, nwp_w, nwp_i = (raw[:, :, k] for k in range(8))
     pwr = raw[:, :, 8] / cap
-
-    # 相邻时刻 NWP 上下文（边缘复制填充）
     nwp_w_prev = np.concatenate([nwp_w[:, :1], nwp_w[:, :-1]], axis=1)
     nwp_w_next = np.concatenate([nwp_w[:, 1:], nwp_w[:, -1:]], axis=1)
     nwp_i_prev = np.concatenate([nwp_i[:, :1], nwp_i[:, :-1]], axis=1)
     nwp_i_next = np.concatenate([nwp_i[:, 1:], nwp_i[:, -1:]], axis=1)
-
-    # 发布前最后 3 个实测时刻与全天统计（广播到 24h）
-    last1 = np.broadcast_to(pwr[:, 23:24], (N, H))
-    last2 = np.broadcast_to(pwr[:, 22:23], (N, H))
-    last3 = np.broadcast_to(pwr[:, 21:22], (N, H))
-    pwr_mean = np.broadcast_to(pwr.mean(axis=1, keepdims=True), (N, H))
-    pwr_std = np.broadcast_to(pwr.std(axis=1, keepdims=True), (N, H))
-    pwr_max = np.broadcast_to(pwr.max(axis=1, keepdims=True), (N, H))
-    nwp_w_mean = np.broadcast_to(nwp_w.mean(axis=1, keepdims=True), (N, H))
-    nwp_i_max = np.broadcast_to(nwp_i.max(axis=1, keepdims=True), (N, H))
+    bcast = lambda a: np.broadcast_to(a, (N, H))
 
     feats = [
         hour,
@@ -132,53 +98,22 @@ def _build_features(raw: np.ndarray, specs: list[dict]) -> np.ndarray:
         np.cos(2 * math.pi * hour / 24.0),
         np.sin(4 * math.pi * hour / 24.0),
         np.cos(4 * math.pi * hour / 24.0),
-        nwp_w,
-        nwp_w ** 2,
-        nwp_w ** 3,
-        nwp_w_prev,
-        nwp_w_next,
-        nwp_w - nwp_w_prev,
-        nwp_w_mean,
-        nwp_i,
-        nwp_i_prev,
-        nwp_i_next,
-        nwp_i - nwp_i_prev,
-        nwp_i_max,
-        w_hist,
-        i_hist,
-        temp,
-        hum,
-        pres,
-        pwr,
-        last1,
-        last2,
-        last3,
-        pwr_mean,
-        pwr_std,
-        pwr_max,
+        nwp_w, nwp_w ** 2, nwp_w ** 3, nwp_w_prev, nwp_w_next, nwp_w - nwp_w_prev, bcast(nwp_w.mean(axis=1, keepdims=True)),
+        nwp_i, nwp_i_prev, nwp_i_next, nwp_i - nwp_i_prev, bcast(nwp_i.max(axis=1, keepdims=True)),
+        w_hist, i_hist, temp, hum, pres, pwr,
+        bcast(pwr[:, 23:24]), bcast(pwr[:, 22:23]), bcast(pwr[:, 21:22]),
+        bcast(pwr.mean(axis=1, keepdims=True)), bcast(pwr.std(axis=1, keepdims=True)), bcast(pwr.max(axis=1, keepdims=True)),
     ]
     return np.stack(feats, axis=-1).astype(np.float32)
 
 
-def _discover_train_dirs() -> list[Path]:
-    dirs = []
-    if DATA_ROOT.exists():
-        for d in sorted(DATA_ROOT.iterdir()):
-            if d.is_dir() and pstd.read_meta(d) is not None:
-                dirs.append(d)
-    return dirs
-
-
 def train(data_dirs: list[Path] | None = None) -> dict:
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    dirs = data_dirs or _discover_train_dirs()
+    dirs = data_dirs or discover_train_dirs()
     if not dirs:
         raise RuntimeError("未发现任何符合 power-forecast 标准的训练数据集")
 
-    X_tr_list, y_tr_list, k_tr_list = [], [], []
-    X_va_list, y_va_list, k_va_list, m_va_list, raw_va_list = [], [], [], [], []
-    tr_wins = va_wins = 0
-
+    X_tr_l, y_tr_l, k_tr_l = [], [], []
+    X_va_l, y_va_l, k_va_l, m_va_l, raw_va_l = [], [], [], [], []
     for d in dirs:
         raw, y_mw, metas, specs = pstd.load_split(d, "train")
         X = _build_features(raw, specs)
@@ -186,149 +121,66 @@ def train(data_dirs: list[Path] | None = None) -> dict:
         Y = (y_mw / cap).astype(np.float32)
         kinds = np.array([s["kind"] for s in specs])
         mask = pstd.eval_mask(raw, specs)
+        tr_idx, val_idx = time_split_indices(metas)
+        X_tr_l.append(X[tr_idx]); y_tr_l.append(Y[tr_idx]); k_tr_l.append(kinds[tr_idx])
+        X_va_l.append(X[val_idx]); y_va_l.append(Y[val_idx]); k_va_l.append(kinds[val_idx]); m_va_l.append(mask[val_idx]); raw_va_l.append(raw[val_idx])
 
-        t0 = np.array([int(m["t0"]) for m in metas])
-        val_start = t0.max() - (VAL_DAYS - 1) * 24
-        val_idx = np.where(t0 >= val_start)[0]
-        tr_idx = np.where(t0 < val_start - PURGE_DAYS * 24)[0]
-        tr_wins += len(tr_idx)
-        va_wins += len(val_idx)
-
-        X_tr_list.append(X[tr_idx])
-        y_tr_list.append(Y[tr_idx])
-        k_tr_list.append(kinds[tr_idx])
-
-        X_va_list.append(X[val_idx])
-        y_va_list.append(Y[val_idx])
-        k_va_list.append(kinds[val_idx])
-        m_va_list.append(mask[val_idx])
-        raw_va_list.append(raw[val_idx])
-
-    X_tr = np.concatenate(X_tr_list, axis=0)
-    y_tr = np.concatenate(y_tr_list, axis=0)
-    k_tr = np.concatenate(k_tr_list, axis=0)
-    X_va = np.concatenate(X_va_list, axis=0)
-    y_va = np.concatenate(y_va_list, axis=0)
-    k_va = np.concatenate(k_va_list, axis=0)
-    m_va = np.concatenate(m_va_list, axis=0)
-    raw_va = np.concatenate(raw_va_list, axis=0)
+    X_tr, y_tr, k_tr = map(np.concatenate, (X_tr_l, y_tr_l, k_tr_l))
+    X_va, y_va, k_va, m_va, raw_va = map(np.concatenate, (X_va_l, y_va_l, k_va_l, m_va_l, raw_va_l))
 
     t_start = time.perf_counter()
-    models: dict[str, lgb.Booster] = {}
-    evals_res: dict[str, dict] = {}
-    best_iters: dict[str, int] = {}
+    models, best_iters, history = train_kind_models(
+        LGB_PARAMS,
+        NUM_BOOST_ROUND,
+        30,
+        lambda kind: (
+            X_tr[k_tr == kind].reshape(-1, X_tr.shape[-1]),
+            y_tr[k_tr == kind].reshape(-1),
+            X_va[k_va == kind].reshape(-1, X_va.shape[-1]),
+            y_va[k_va == kind].reshape(-1),
+        ),
+    )
 
-    for kind in pstd.KINDS:
-        tr_sel = k_tr == kind
-        va_sel = k_va == kind
-        dtrain = lgb.Dataset(X_tr[tr_sel].reshape(-1, X_tr.shape[-1]), label=y_tr[tr_sel].reshape(-1))
-        dval = lgb.Dataset(X_va[va_sel].reshape(-1, X_va.shape[-1]), label=y_va[va_sel].reshape(-1), reference=dtrain)
-        rec: dict = {}
-        booster = lgb.train(
-            dict(LGB_PARAMS),
-            dtrain,
-            num_boost_round=NUM_BOOST_ROUND,
-            valid_sets=[dtrain, dval],
-            valid_names=["train", "val"],
-            callbacks=[lgb.early_stopping(30, verbose=False), lgb.record_evaluation(rec)],
-        )
-        models[kind] = booster
-        evals_res[kind] = rec
-        best_iters[kind] = int(booster.best_iteration or NUM_BOOST_ROUND)
-
-    # 汇总训练曲线（合并风电/光伏验证 RMSE）
-    max_len = max(len(evals_res[k]["val"]["rmse"]) for k in pstd.KINDS)
-    history: list[dict] = []
-    for step in range(0, max_len, max(1, max_len // 40)):
-        tr_vals = [evals_res[k]["train"]["rmse"][min(step, len(evals_res[k]["train"]["rmse"]) - 1)] for k in pstd.KINDS]
-        va_vals = [evals_res[k]["val"]["rmse"][min(step, len(evals_res[k]["val"]["rmse"]) - 1)] for k in pstd.KINDS]
-        v_rmse = float(np.mean(va_vals))
-        history.append({
-            "epoch": step + 1,
-            "train_loss": round(float(np.mean(tr_vals)), 5),
-            "val_loss": round(v_rmse, 5),
-            "val_acc": round(max(0.0, (1.0 - v_rmse) * 100.0), 2),
-        })
-
-    # 验证集综合准确率（按考核时段）
     vp = np.zeros_like(y_va)
     for kind in pstd.KINDS:
         sel = k_va == kind
         if sel.any():
             p = models[kind].predict(X_va[sel].reshape(-1, X_va.shape[-1]), num_iteration=models[kind].best_iteration)
             vp[sel] = np.clip(p.reshape(-1, pstd.HORIZON), 0.0, 1.0)
-    vp = _apply_solar_night_mask(vp, raw_va, k_va)
-    val_nrmse = float(np.sqrt(np.mean((vp - y_va)[m_va] ** 2)))
-    val_acc = round(max(0.0, (1.0 - val_nrmse) * 100.0), 2)
+    vp = apply_solar_night_mask(vp, raw_va, k_va)
+    val_acc = round(max(0.0, (1.0 - float(np.sqrt(np.mean((vp - y_va)[m_va] ** 2)))) * 100.0), 2)
 
-    payload = {
-        "algorithm_id": ALGO_ID,
-        "version": "v1.0.0",
-        "num_features": int(X_tr.shape[-1]),
-        "best_iterations": best_iters,
-        "models": {k: models[k].model_to_string() for k in pstd.KINDS},
-    }
-    WEIGHT_PATH.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-
-    global _MODEL_CACHE
-    _MODEL_CACHE = models
-
-    state = {
-        "algorithm_id": ALGO_ID,
-        "version": "v1.0.0",
-        "weight_file": WEIGHT_PATH.name,
-        "weight_bytes": WEIGHT_PATH.stat().st_size,
-        "trained_at": time.strftime("%Y-%m-%dT%H:%M:%S+08:00"),
-        "train_seconds": round(time.perf_counter() - t_start, 2),
-        "device": device_label(),
-        "train_datasets": [d.name for d in dirs],
-        "best_epoch": int(round(np.mean(list(best_iters.values())))),
-        "best_iterations": best_iters,
-        "val_acc": val_acc,
-        "split": {"train_windows": int(tr_wins), "val_windows": int(va_wins), "val_days": VAL_DAYS, "purge_days": PURGE_DAYS},
-        "history": history,
-    }
-    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"[power-lgbm-direct] 训练完成：训练 {tr_wins} / 验证 {va_wins} 窗口，验证准确率 {val_acc:.2f}%，迭代 {best_iters}，用时 {state['train_seconds']}s")
+    _MODEL_CACHE[str(WEIGHT_PATH)] = models
+    state = save_weights_and_state(
+        algo_id=ALGO_ID,
+        weight_path=WEIGHT_PATH,
+        state_path=STATE_PATH,
+        models=models,
+        best_iters=best_iters,
+        extra_payload={"num_features": int(X_tr.shape[-1])},
+        dirs=dirs,
+        t_start=t_start,
+        tr_wins=len(X_tr),
+        va_wins=len(X_va),
+        val_acc=val_acc,
+        history=history,
+    )
+    print(f"[power-lgbm-direct] 训练完成：训练 {len(X_tr)} / 验证 {len(X_va)} 窗口，验证准确率 {val_acc:.2f}%，迭代 {best_iters}，用时 {state['train_seconds']}s")
     return state
 
 
-def _models() -> dict[str, lgb.Booster]:
-    global _MODEL_CACHE
-    if _MODEL_CACHE is None:
-        if not WEIGHT_PATH.exists():
-            train()
-        else:
-            payload = json.loads(WEIGHT_PATH.read_text(encoding="utf-8"))
-            _MODEL_CACHE = {k: lgb.Booster(model_str=payload["models"][k]) for k in pstd.KINDS}
-    assert _MODEL_CACHE is not None
-    return _MODEL_CACHE
-
-
 def predict_batch(raw: np.ndarray, specs: list[dict]) -> np.ndarray:
-    models = _models()
+    models = load_cached_models(WEIGHT_PATH, _MODEL_CACHE, train)
     X = _build_features(raw, specs)
     cap = np.array([s["capacity_mw"] for s in specs], dtype=np.float32)[:, None]
     kinds = np.array([s["kind"] for s in specs])
     out = np.zeros((len(raw), pstd.HORIZON), dtype=np.float32)
-
     for kind in pstd.KINDS:
         sel = kinds == kind
-        if not sel.any():
-            continue
-        p = models[kind].predict(X[sel].reshape(-1, X.shape[-1]))
-        out[sel] = np.clip(p.reshape(-1, pstd.HORIZON), 0.0, 1.0)
-    return _apply_solar_night_mask(out, np.asarray(raw, dtype=np.float32), kinds) * cap
-
-
-def _apply_solar_night_mask(pred_norm: np.ndarray, raw: np.ndarray, kinds: np.ndarray) -> np.ndarray:
-    """光伏：考核时段之外且 NWP 辐照度 ≈ 0 的夜间时刻出力置零（只依赖输入，不看真值）"""
-    hours = np.rint(raw[:, :, 0]).astype(int) % 24
-    night = (kinds == "solar")[:, None] & ~np.isin(hours, list(pstd.SOLAR_EVAL_HOURS)) & (raw[:, :, 7] <= 2.0)
-    out = pred_norm.copy()
-    out[night] = 0.0
-    return out
+        if sel.any():
+            p = models[kind].predict(X[sel].reshape(-1, X.shape[-1]))
+            out[sel] = np.clip(p.reshape(-1, pstd.HORIZON), 0.0, 1.0)
+    return apply_solar_night_mask(out, np.asarray(raw, dtype=np.float32), kinds) * cap
 
 
 if __name__ == "__main__":
