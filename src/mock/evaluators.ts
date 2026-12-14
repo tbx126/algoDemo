@@ -1,6 +1,6 @@
 import type { Evaluator } from '@/types'
 
-/** 时序标准任务的统一评测器（与 backend/power_forecast_std.py、backend/server_fault_std.py 的 evaluate 一致） */
+/** 时序任务评测器示例，仅用于展示。 */
 export const STD_SERIES_EVALUATORS: Evaluator[] = [
   {
     id: 'power-forecast-std-evaluator',
@@ -10,7 +10,7 @@ export const STD_SERIES_EVALUATORS: Evaluator[] = [
     task: 'power-forecast',
     status: 'ready',
     description: '新能源功率预测标准的统一评测器：按标准接口 predict_batch 调用算法（算法只拿到输入窗口与场站规格），按装机容量归一化计算考核准确率等 8 项指标；风电计全天、光伏只计 6:00–19:00；同时给出持续法与 NWP 名义功率曲线两个参照基线。',
-    entrypoint: 'backend/power_forecast_std.py:evaluate',
+    entrypoint: 'demo/power-forecast',
     runtime: 'Python 3.12 · NumPy',
     supportedMetrics: [
       { key: 'accuracy_rate', label: '考核准确率', higherIsBetter: true, unit: '%', primary: true },
@@ -23,7 +23,7 @@ export const STD_SERIES_EVALUATORS: Evaluator[] = [
       { key: 'night_mw', label: '光伏夜间误报出力', higherIsBetter: false, unit: 'MW' },
     ],
     config: [],
-    script: `# 完整实现见 backend/power_forecast_std.py
+    script: `# 仅用于前端展示的算分示例
 def evaluate(predict_batch, data_dir, history=None, say=None) -> dict:
     raw, y, metas, specs = load_split(data_dir, "test")   # 真值只在评测器内读取
     pred = predict_batch(raw.copy(), specs)               # [N, 24] MW
@@ -41,7 +41,7 @@ def evaluate(predict_batch, data_dir, history=None, say=None) -> dict:
     task: 'server-fault',
     status: 'ready',
     description: '服务器故障检测标准的统一评测器：按标准接口 predict_batch 调用算法（算法只拿到 60 分钟 × 8 通道遥测与机器规格），计算逐分钟故障 F1、故障类型 Macro-F1、事件检出率、误报率、检测时延与 10 分钟预警 AUC；并做因果性检查，算法使用未来数据即判评测失败。',
-    entrypoint: 'backend/server_fault_std.py:evaluate',
+    entrypoint: 'demo/server-fault',
     runtime: 'Python 3.12 · NumPy',
     supportedMetrics: [
       { key: 'fault_f1', label: '逐分钟故障检测 F1', higherIsBetter: true, unit: '%', primary: true },
@@ -53,7 +53,7 @@ def evaluate(predict_batch, data_dir, history=None, say=None) -> dict:
       { key: 'warn_auc', label: '10 分钟预警 AUC', higherIsBetter: true, unit: '%' },
     ],
     config: [],
-    script: `# 完整实现见 backend/server_fault_std.py
+    script: `# 仅用于前端展示的算分示例
 def evaluate(predict_batch, data_dir, history=None, say=None) -> dict:
     raw, y, warn, metas = load_split(data_dir, "test")    # 真值只在评测器内读取
     out = predict_batch(raw, load_specs(data_dir, metas)) # fault_prob / state / warn_prob [N, 60]
@@ -74,7 +74,7 @@ export const evaluators: Evaluator[] = [
     task: 'image-classification',
     status: 'ready',
     description: '面向单标签图像分类任务（如猫狗识别），在隐藏测试集上执行批量推理并计算准确率、Macro F1、精确率与召回率。',
-    entrypoint: 'backend/model_registry.py:evaluate_version_on_test',
+    entrypoint: 'demo/classification',
     runtime: 'Python 3.12 · PyTorch 2.6+cu124 · CUDA 12.4',
     supportedMetrics: [
       { key: 'top1', label: '准确率', higherIsBetter: true, unit: '%', primary: true },
@@ -117,7 +117,7 @@ export const evaluators: Evaluator[] = [
     task: 'image-dehazing',
     status: 'ready',
     description: '面向图像去雾配对数据集（有雾图 + 清晰真值图），逐张执行真实去雾前向推理并计算峰值信噪比（PSNR）与结构相似度（SSIM），支持按轻/中/浓雾浓度拆分。',
-    entrypoint: 'backend/dehaze_registry.py:evaluate_dehaze_on_test',
+    entrypoint: 'demo/dehazing',
     runtime: 'Python 3.12 · PyTorch 2.6+cu124 · NumPy',
     supportedMetrics: [
       { key: 'psnr', label: 'PSNR', higherIsBetter: true, unit: 'dB', primary: true },

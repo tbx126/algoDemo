@@ -1,0 +1,26 @@
+{
+  "id": "Admin/power-lgbm-hybrid",
+  "version": "v1.0.0",
+  "entrypoint": "predictor.py",
+  "deliveryType": "python",
+  "weight": "v1.0.0_power_lgbm_hybrid.lgb.json",
+  "card": {
+    "name": "power-lgbm-hybrid",
+    "displayName": "新能源功率预测（物理先验 + LightGBM 残差）",
+    "framework": "LightGBM",
+    "runtime": "Python 3.12 · LightGBM 4.x · NumPy",
+    "gpuMem": 0.0,
+    "summary": "物理名义功率曲线叠加风/光双 LightGBM 残差纠偏：5 小时 NWP 相位窗口 + 空气密度/结温修正 + 光伏夜间硬约束。",
+    "tags": [
+      "LightGBM",
+      "物理混合",
+      "NWP纠偏"
+    ],
+    "business": "production",
+    "codeFile": "predictor.py",
+    "likes": 18,
+    "downloads": 35,
+    "changelog": "在 LightGBM 基础上引入物理功率曲线先验、5 小时 NWP 相位上下文、空气密度/温度修正特征与 Huber 鲁棒损失；轮数由验证集 early stopping 决定。",
+    "readme": "# power-lgbm-hybrid（新能源功率预测 · 物理先验 + LightGBM 残差）\n\n在压缩包 LightGBM 方案的基础上，结合新能源调度工程常用的**物理模型 + 机器学习残差纠偏（Physics-Guided Residual GBDT）**范式构建的进阶功率预测模型。\n\n## 核心机制\n\n1. **物理基线先验**：先基于 NWP 风速 / 辐照度计算名义功率曲线 `p_nom`，模型只需学习与名义曲线的偏差。\n2. **残差学习（Δp = y - p_nom）**：风电 / 光伏两个 LightGBM 模型专门拟合真实出力与物理基线的偏差，重点吸收：\n   - **±2 小时 NWP 相位窗口**（`h-2, h-1, h, h+1, h+2` 及其爬坡率），平滑 NWP 天气系统提前/滞后误差；\n   - **场站历史偏差代理**：前一日实测出力与实测气象物理名义值之差，自动自适应不同场站的机组效率与地形折减；\n   - **空气密度与结温代理**：结合气压与气温构造 `P / (T + 273.15)` 空气密度项与光伏温度折损项。\n3. **工程硬约束**：采用 Huber 鲁棒损失抑制阵风/云团瞬变噪声；光伏夜间无辐照时段严格置零（`night_mw ≈ 0 MW`）。\n"
+  }
+}

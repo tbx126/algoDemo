@@ -30,6 +30,8 @@ const { data: allAlgosRes, reload: reloadAlgos } = useAsync(() => listAlgorithms
 
 const pendingTrials = computed(() => (trialRequests.value ?? []).filter((r) => r.status === 'pending'))
 const handledTrials = computed(() => (trialRequests.value ?? []).filter((r) => r.status !== 'pending'))
+const approvedDeliveries = computed(() => (allAlgosRes.value?.items ?? []).flatMap(a =>
+  a.versions.filter(v => v.deliveryType && v.status === 'ready' && v.reviewedAt).map(v => ({ a, v }))))
 const auditedAlgos = computed(() => (allAlgosRes.value?.items ?? []).filter((a) => a.versions.some((v) => v.status === 'ready' || v.status === 'building')))
 
 const dispatchAlgoId = ref('')
@@ -182,7 +184,8 @@ async function review(algoId: string, version: string, approve: boolean) {
     return
   }
   await reviewVersion(algoId, version, approve, notes[k] ?? '')
-  toast(approve ? '已通过，开始构建' : '已驳回，提交者会收到通知')
+  toast(approve ? '已审核通过' : '已驳回')
+  reloadAlgos()
   reloadReviews()
 }
 </script>
@@ -264,18 +267,28 @@ async function review(algoId: string, version: string, approve: boolean) {
                 <div><p class="text-xs text-gray-500">权重哈希</p><HashText :value="r.version.weightsHash ?? ''" /></div>
               </div>
               <ul class="mt-3 space-y-1 rounded-lg bg-gray-50 p-3 text-xs text-gray-600 dark:bg-gray-800/60 dark:text-gray-400">
-                <li>✓ 自动扫描：requirements.txt 未发现已知恶意包</li>
-                <li>✓ 运行约束：评测容器断网、只读挂载、资源受限</li>
+                <li v-if="r.version.deliveryType">已核对交付包结构。审核仅登记材料，不自动运行镜像或源码。</li>
                 <li>⚠ 请确认第三方组件与权重的授权范围是否允许在平台内运行与展示</li>
               </ul>
               <div class="mt-3 flex flex-col gap-2 sm:flex-row">
                 <input v-model="notes[r.algorithm.id + r.version.version]" class="input flex-1" placeholder="审核备注（驳回时必填）" aria-label="审核备注" />
                 <button class="btn-danger" @click="review(r.algorithm.id, r.version.version, false)">驳回</button>
-                <button class="btn-brand" @click="review(r.algorithm.id, r.version.version, true)">通过并构建</button>
+                <button class="btn-brand" @click="review(r.algorithm.id, r.version.version, true)">{{ r.version.deliveryType ? '审核通过' : '通过并构建' }}</button>
               </div>
             </div>
           </div>
         </StateView>
+        <section class="card mt-6 overflow-x-auto p-5">
+          <h3 class="mb-3 text-sm font-semibold">交付审核记录 · {{ approvedDeliveries.length }}</h3>
+          <table class="table-base whitespace-nowrap">
+            <thead><tr><th>算法</th><th>版本</th><th>交付方式</th><th>审核结果</th><th>审核人</th><th>日期</th></tr></thead>
+            <tbody><tr v-for="{a,v} in approvedDeliveries" :key="a.id + v.version">
+              <td><RouterLink :to="'/algorithms/'+a.id+'?tab=files'" class="text-brand-600">{{ algoFullLabel(a.id) }}</RouterLink></td>
+              <td class="mono">{{ v.version }}</td><td>{{ v.deliveryType==='dual'?'黑白盒双交付':v.deliveryType==='white'?'白盒源码':'黑盒镜像' }}</td>
+              <td class="text-emerald-600">审核通过</td><td>{{ v.reviewedBy }}</td><td>{{ v.reviewedAt?.slice(0,10) }}</td>
+            </tr></tbody>
+          </table>
+        </section>
       </div>
 
       <!-- 区域下发与审批 -->

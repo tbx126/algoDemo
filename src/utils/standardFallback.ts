@@ -25,10 +25,7 @@ const PLATFORM: StandardMetric[] = [
   m('peak_mem_gb', '峰值显存', '评测期间 CUDA 显存峰值；无 GPU 或 CPU 推理时不记录', { unit: 'GB', higher: false, digits: 2 }),
 ]
 
-/**
- * 离线 Demo 模式下的内置标准快照（与 backend/standards/ 保持一致）。
- * 当后端在线时，getStandard() 优先从 GET /real-api/standards/{task} 读取；后端离线时自动回退至此。
- */
+/** 本地展示用评测标准。 */
 export const LOCAL_STANDARDS: Partial<Record<TaskType, EvalStandard>> = {
   ...PLANNED_STANDARDS,
   'image-classification': {

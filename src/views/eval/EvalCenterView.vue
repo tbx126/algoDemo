@@ -2,12 +2,11 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Cpu, Database, FlaskConical, Medal, Play, Plus, Search, Trophy, X } from 'lucide-vue-next'
-import { getLeaderboard, getQueueStatus, listAlgorithms, listBenchmarks, listEvals, type LeaderboardRow } from '@/api'
-import type { Algorithm, EvalRun, TaskType } from '@/types'
-import { useAsync } from '@/utils/useAsync'
+import { useEvaluationData } from '@/api'
+import type { Algorithm, TaskType } from '@/types'
 import { useSession } from '@/stores/session'
 import { TASKS } from '@/utils/meta'
-import { fmtMetric, timeAgo } from '@/utils/format'
+import { fmtScore, timeAgo } from '@/utils/format'
 import { algoFullLabel } from '@/utils/display'
 import StateView from '@/components/ui/StateView.vue'
 import TaskBadge from '@/components/ui/TaskBadge.vue'
@@ -22,7 +21,7 @@ const VALID_TABS = new Set<string>(['mine', 'running', 'queued', 'failed', 'succ
 
 const route = useRoute()
 const router = useRouter()
-const { can } = useSession()
+const { can, user } = useSession()
 
 // 当前视图模式：基准与榜单（默认） | 评测记录
 const view = computed<ViewMode>(() => {
@@ -78,102 +77,48 @@ function jumpToStatus(st: StatusTab) {
   patchQuery({ view: 'tasks', tab: st || undefined })
 }
 
-// 搜索框防抖
-const benchSearch = ref(benchQ.value.q)
-let benchTimer: ReturnType<typeof setTimeout> | undefined
-watch(benchSearch, (v) => {
-  clearTimeout(benchTimer)
-  benchTimer = setTimeout(() => patchQuery({ q: v.trim() || undefined }), 220)
-})
-watch(
-  () => benchQ.value.q,
-  (v) => {
-    if (benchSearch.value.trim() !== v) benchSearch.value = v
-  },
-)
+// 搜索框与 URL 双向同步，路由变化和离开页面时取消旧的输入计时器。
+function useSearch(key: 'q' | 'rq', read: () => string) {
+  const text = ref(read())
+  watch(read, (value) => {
+    if (value !== text.value.trim()) text.value = value
+  })
+  watch(text, (value, _, cleanup) => {
+    if (read() === value.trim()) return
+    const timer = setTimeout(() => patchQuery({ [key]: value.trim() || undefined }), 220)
+    cleanup(() => clearTimeout(timer))
+  })
+  return text
+}
+const benchSearch = useSearch('q', () => benchQ.value.q)
+const taskSearch = useSearch('rq', () => taskKw.value)
 
-const taskSearch = ref(taskKw.value)
-let taskTimer: ReturnType<typeof setTimeout> | undefined
-watch(taskSearch, (v) => {
-  clearTimeout(taskTimer)
-  taskTimer = setTimeout(() => patchQuery({ rq: v.trim() || undefined }), 220)
-})
-watch(taskKw, (v) => {
-  if (taskSearch.value.trim() !== v) taskSearch.value = v
-})
-onBeforeUnmount(() => {
-  clearTimeout(benchTimer)
-  clearTimeout(taskTimer)
-})
-
-// 数据加载：统一拉取基准榜单、全部评测记录、算法与队列状态
+const { benchmarks, boards, runs: allRuns, algorithms: algos, queue: q } = useEvaluationData()
 const CARD_TOP_N = 5
-const {
-  data: benchCards,
-  loading: benchLoading,
-  error: benchError,
-  reload: reloadBenches,
-} = useAsync(async () => {
-  const bs = await listBenchmarks()
-  const tops = await Promise.all(bs.map((b) => getLeaderboard(b.id)))
-  return bs.map((b, i) => ({
+const benchCards = computed(() => benchmarks.value.map((b) => {
+  const rows = boards.value.get(b.id) ?? []
+  return {
     b,
     primary: b.metrics.find((m) => m.primary) ?? b.metrics[0],
-    top: tops[i].slice(0, CARD_TOP_N) as LeaderboardRow[],
-    n: tops[i].length,
-  }))
-})
-
-const {
-  data: allRuns,
-  loading: runsLoading,
-  error: runsError,
-  reload: reloadRuns,
-} = useAsync(() => listEvals())
-
-const { data: q, reload: reloadQueue } = useAsync(() => getQueueStatus())
-const { data: algos } = useAsync(() => listAlgorithms({ pageSize: 999 }))
-
-// 只要有运行中或排队中的任务，每 800ms 静默刷新进度与榜单，演示效果丝滑可见
-const activeCount = computed(() => (allRuns.value ?? []).filter((r) => r.status === 'running' || r.status === 'queued').length)
-const runningCount = computed(() => (allRuns.value ?? []).filter((r) => r.status === 'running').length)
-const queuedCount = computed(() => (allRuns.value ?? []).filter((r) => r.status === 'queued').length)
-
-let pollTimer: ReturnType<typeof setInterval> | undefined
-let wasActive = false
-watch(
-  activeCount,
-  (n) => {
-    if (pollTimer) {
-      clearInterval(pollTimer)
-      pollTimer = undefined
-    }
-    if (n > 0) {
-      wasActive = true
-      pollTimer = setInterval(async () => {
-        const [latestRuns, latestQ] = await Promise.all([listEvals(), getQueueStatus()])
-        allRuns.value = latestRuns
-        q.value = latestQ
-      }, 700)
-    } else if (wasActive) {
-      wasActive = false
-      void reloadBenches()
-    }
-  },
-  { immediate: true },
-)
-onBeforeUnmount(() => pollTimer && clearInterval(pollTimer))
-
-// 每个基准的任务计数与运行中数量（合二为一的核心关联）
-const runStatsByBench = computed(() => {
-  const map = new Map<string, { total: number; active: number }>()
-  for (const r of allRuns.value ?? []) {
-    const item = map.get(r.benchmarkId) ?? { total: 0, active: 0 }
-    item.total++
-    if (r.status === 'running' || r.status === 'queued') item.active++
-    map.set(r.benchmarkId, item)
+    top: rows.slice(0, CARD_TOP_N),
+    n: rows.length,
   }
-  return map
+}))
+
+// 仅统计当前身份可见的任务。
+const stats = computed(() => {
+  const byBench = new Map<string, { total: number; active: number }>()
+  let running = 0
+  let queued = 0
+  for (const run of allRuns.value) {
+    const item = byBench.get(run.benchmarkId) ?? { total: 0, active: 0 }
+    item.total++
+    if (run.status === 'running') running++
+    if (run.status === 'queued') queued++
+    if (run.status === 'running' || run.status === 'queued') item.active++
+    byBench.set(run.benchmarkId, item)
+  }
+  return { byBench, running, queued }
 })
 
 // 基准卡片筛选与瀑布流列分配
@@ -184,7 +129,7 @@ const groups = computed(() => {
 })
 
 const filteredBenches = computed(() => {
-  const list = benchCards.value ?? []
+  const list = benchCards.value
   const kw = benchQ.value.q.trim().toLowerCase()
   const res = list.filter(({ b }) => {
     if (benchQ.value.task && b.task !== benchQ.value.task) return false
@@ -200,7 +145,7 @@ const filteredBenches = computed(() => {
     }
     return true
   })
-  return [...res].sort((a, b) => {
+  return res.sort((a, b) => {
     if (benchQ.value.sort === 'entries' && b.n !== a.n) return b.n - a.n
     return b.b.createdAt.localeCompare(a.b.createdAt)
   })
@@ -231,13 +176,12 @@ const activeBenchFilters = computed(() => {
 })
 
 function clearBenchFilters() {
-  clearTimeout(benchTimer)
   benchSearch.value = ''
   patchQuery({ q: undefined, task: undefined, sort: undefined })
 }
 
 // 评测记录筛选
-const { user } = useSession()
+
 const statusTabs = [
   { k: '' as StatusTab, label: '全部' },
   { k: 'mine' as StatusTab, label: '我提交的' },
@@ -247,11 +191,11 @@ const statusTabs = [
   { k: 'failed' as StatusTab, label: '失败' },
 ]
 
-const algoMap = computed(() => new Map((algos.value?.items ?? []).map((a) => [a.id, a])))
-const benchMap = computed(() => new Map((benchCards.value ?? []).map((x) => [x.b.id, x.b])))
+const algoMap = computed(() => new Map(algos.value.map((a) => [a.id, a])))
+const benchMap = computed(() => new Map((benchCards.value).map((x) => [x.b.id, x.b])))
 
 const filteredRuns = computed(() => {
-  const list = allRuns.value ?? []
+  const list = allRuns.value
   const kw = taskKw.value.trim().toLowerCase()
   return list.filter((r) => {
     if (taskTab.value === 'mine' && r.submittedBy !== user.value.username) return false
@@ -275,7 +219,6 @@ const filteredRuns = computed(() => {
 
 const hasTaskFilters = computed(() => Boolean(taskBench.value || taskAlgo.value || taskKw.value.trim() || taskTab.value))
 function clearTaskFilters() {
-  clearTimeout(taskTimer)
   taskSearch.value = ''
   patchQuery({ bench: undefined, algo: undefined, rq: undefined, tab: undefined })
 }
@@ -283,12 +226,6 @@ function clearTaskFilters() {
 function algoOptionLabel(a: Algorithm): string {
   const label = algoFullLabel(a)
   return label === a.id ? a.id : `${label}（${a.id}）`
-}
-
-function fmtScore(v: number | undefined, unit?: string): string {
-  const s = fmtMetric(v, unit)
-  if (s === '—' || !unit) return s
-  return unit === '%' ? `${s}%` : `${s} ${unit}`
 }
 
 // 快捷发起评测弹窗
@@ -300,9 +237,7 @@ function openQuickEval(benchId?: string) {
   quickOpen.value = true
 }
 
-function onEvalSubmitted(_run: EvalRun) {
-  void reloadRuns()
-  void reloadQueue()
+function onEvalSubmitted() {
   // 自动切到「评测记录」实时查看进度条推进
   switchView('tasks')
 }
@@ -316,11 +251,11 @@ function onEvalSubmitted(_run: EvalRun) {
         <div class="flex items-center gap-2">
           <h1 class="text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">评测中心</h1>
           <span class="rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700 dark:bg-brand-950/60 dark:text-brand-300">
-            基准 · 榜单 · 任务
+            模拟展示
           </span>
         </div>
         <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-          统一管理评测基准与排行榜、快速发起算法演示评测并实时追踪任务进度。
+          任务进度、指标和排行榜均由浏览器模拟生成，不运行算法。
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
@@ -368,7 +303,7 @@ function onEvalSubmitted(_run: EvalRun) {
           <span class="mono rounded-md bg-gray-100 px-1.5 py-0.2 text-[11px] text-gray-600 dark:bg-gray-700 dark:text-gray-300">
             {{ allRuns?.length ?? '…' }}
           </span>
-          <span v-if="activeCount > 0" class="relative ml-0.5 flex size-2">
+          <span v-if="stats.running + stats.queued > 0" class="relative ml-0.5 flex size-2">
             <span class="absolute inline-flex size-full animate-ping rounded-full bg-sky-400 opacity-75" />
             <span class="relative inline-flex size-2 rounded-full bg-sky-500" />
           </span>
@@ -384,18 +319,18 @@ function onEvalSubmitted(_run: EvalRun) {
         <button
           type="button"
           class="chip cursor-pointer transition hover:border-sky-300"
-          :class="runningCount > 0 ? 'border-sky-200 bg-sky-50/70 text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300' : ''"
+          :class="stats.running > 0 ? 'border-sky-200 bg-sky-50/70 text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300' : ''"
           @click="jumpToStatus('running')"
         >
-          运行中 <span class="mono font-medium">{{ runningCount }}</span>
+          运行中 <span class="mono font-medium">{{ stats.running }}</span>
         </button>
         <button
           type="button"
           class="chip cursor-pointer transition hover:border-amber-300"
-          :class="queuedCount > 0 ? 'border-amber-200 bg-amber-50/70 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : ''"
+          :class="stats.queued > 0 ? 'border-amber-200 bg-amber-50/70 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300' : ''"
           @click="jumpToStatus('queued')"
         >
-          排队中 <span class="mono font-medium">{{ queuedCount }}</span>
+          排队中 <span class="mono font-medium">{{ stats.queued }}</span>
         </button>
       </div>
     </div>
@@ -453,8 +388,8 @@ function onEvalSubmitted(_run: EvalRun) {
           <button type="button" class="cursor-pointer text-xs text-gray-500 underline-offset-2 hover:underline" @click="clearBenchFilters">清除全部</button>
         </div>
 
-        <StateView :loading="benchLoading && !benchCards" :error="benchError" :empty="benchCards && !filteredBenches.length" empty-text="没有符合条件的评测基准">
-          <div class="flex items-start gap-3" :class="{ 'opacity-60': benchLoading }">
+        <StateView :empty="!filteredBenches.length" empty-text="没有符合条件的评测基准">
+          <div class="flex items-start gap-3">
             <div v-for="(col, ci) in columns" :key="ci" class="flex min-w-0 flex-1 flex-col gap-3">
               <article
                 v-for="{ b, primary, top, n } in col"
@@ -513,10 +448,10 @@ function onEvalSubmitted(_run: EvalRun) {
                       class="cursor-pointer hover:text-brand-600 hover:underline dark:hover:text-brand-400"
                       @click.stop="jumpToBenchTasks(b.id)"
                     >
-                      {{ runStatsByBench.get(b.id)?.total ?? 0 }} 次评测
+                      {{ stats.byBench.get(b.id)?.total ?? 0 }} 次评测
                     </button>
                     <span
-                      v-if="(runStatsByBench.get(b.id)?.active ?? 0) > 0"
+                      v-if="(stats.byBench.get(b.id)?.active ?? 0) > 0"
                       class="rounded bg-sky-100 px-1.5 py-0.2 text-[10px] font-medium text-sky-700 dark:bg-sky-900/50 dark:text-sky-300"
                     >
                       进行中
@@ -564,7 +499,7 @@ function onEvalSubmitted(_run: EvalRun) {
           @change="patchQuery({ bench: ($event.target as HTMLSelectElement).value || undefined })"
         >
           <option value="">全部评测基准</option>
-          <option v-for="x in benchCards ?? []" :key="x.b.id" :value="x.b.id">{{ x.b.displayName }}</option>
+          <option v-for="x in benchCards" :key="x.b.id" :value="x.b.id">{{ x.b.displayName }}</option>
         </select>
         <select
           class="input min-w-0 w-full sm:w-56 md:w-64"
@@ -573,7 +508,7 @@ function onEvalSubmitted(_run: EvalRun) {
           @change="patchQuery({ algo: ($event.target as HTMLSelectElement).value || undefined })"
         >
           <option value="">全部算法</option>
-          <option v-for="a in algos?.items ?? []" :key="a.id" :value="a.id">{{ algoOptionLabel(a) }}</option>
+          <option v-for="a in algos" :key="a.id" :value="a.id">{{ algoOptionLabel(a) }}</option>
         </select>
         <div class="relative min-w-0 w-full sm:min-w-[200px] sm:flex-1">
           <Search class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-gray-400" />
@@ -590,9 +525,7 @@ function onEvalSubmitted(_run: EvalRun) {
       </div>
 
       <StateView
-        :loading="runsLoading && !allRuns"
-        :error="runsError"
-        :empty="Boolean(allRuns) && !filteredRuns.length"
+        :empty="!filteredRuns.length"
         :empty-text="hasTaskFilters ? '没有符合条件的评测记录' : '暂无评测记录，点击右上角「发起评测」开始演示'"
       >
         <template v-if="hasTaskFilters" #empty>
@@ -600,9 +533,7 @@ function onEvalSubmitted(_run: EvalRun) {
             <X class="size-4" />清除筛选
           </button>
         </template>
-        <div :class="{ 'opacity-60 transition-opacity': runsLoading && !allRuns }">
-          <EvalTable :runs="filteredRuns" />
-        </div>
+        <EvalTable :runs="filteredRuns" />
       </StateView>
     </div>
 

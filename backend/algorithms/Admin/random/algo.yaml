@@ -1,0 +1,9 @@
+name: random
+version: 1.0.0
+task: image-classification
+business: other
+framework: NumPy
+entry: predictor.py:predict
+resources:
+  gpu_mem: 0GB
+  cpu: 1

@@ -9,7 +9,7 @@
         <RouterLink to="/algorithms" class="hover:text-gray-900 dark:hover:text-white">算法</RouterLink>
         <RouterLink to="/datasets" class="hover:text-gray-900 dark:hover:text-white">数据集</RouterLink>
         <RouterLink to="/evals" class="hover:text-gray-900 dark:hover:text-white">评测中心</RouterLink>
-        <span class="text-gray-400">前端原型 · 数据均为模拟</span>
+        <span class="text-gray-400">评测中心为演示数据 · 双盒评测为本机实测</span>
       </div>
     </div>
   </footer>

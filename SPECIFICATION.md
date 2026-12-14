@@ -1,5 +1,7 @@
 # 总部算法平台（AlgoHub）全栈 1:1 重构详细规格说明书（Specification）
 
+> **评测中心变更（2026-12-12）** 当前版本只在浏览器中模拟任务、指标、图表和排行榜。下文涉及后端评测接口、自动评测、评测器执行和相关测试的内容仅为历史设计。现行实现见 `src/mock/evals.ts`、`src/api/index.ts` 和 `tests/evaluation-demo.mjs`。
+
 > **文档目的**：本规格说明书完整描述当前项目（`algoDemo` / 总部算法平台 v0.4.0）的全部业务功能、UI/UX 视觉与交互设计、前端架构、后端 FastAPI 服务与 REST API 契约、评测标准与数学公式、机器学习模型与数据集资产、低代码编排引擎、状态持久化与测试规范，供团队按 1:1 精确复刻整个网站前后端使用。
 >
 > **编写基准**：基于项目当前完整源码（Vue 3 + TypeScript + Tailwind CSS v4 + FastAPI + PyTorch + LightGBM），不含任何臆造设计；对于当前代码中的混合运行模式（如前端 Demo 模拟评测与后端真实评测通道并存、无真实鉴权中间件等现状）均如实标注。
@@ -121,22 +123,18 @@ algoDemo/
 │   └── views/                        # HomeView, LoginView, NotFoundView, algo/*, dataset/*, eval/*, benchmark/*, studio/*, create/*, org/*, admin/*, regions/*
 └── backend/
     ├── pyproject.toml / uv.lock
-    ├── server.py                     # FastAPI 主入口、中间件、路由注册与 Lifespan
-    ├── app_state.py / eval_lock.py / std_api_common.py
-    ├── builtin_catalog.py            # 内置算法/数据集/基准卡片构造器
-    ├── custom_registry.py            # 自助上传校验、自定义推理/评测器、统一评测引擎与模板生成
-    ├── studio_engine.py              # 低代码 DAG 拓扑执行、单图/批量评测、代码生成与发布
-    ├── model_registry.py             # 猫狗分类（ResNet18/50/ConvNeXt）与 Admin/random
-    ├── dehaze_registry.py            # 去雾（DCP/AOD-Net/FFA-Net/DEA-Net）与 PSNR/SSIM
-    ├── power_registry.py / power_lgbm_{common,autoreg,direct,hybrid}.py / power_forecast_{std,api}.py
-    ├── server_fault_tcn.py / server_fault_{std,api}.py
-    ├── standards/                    # base, image, series, detection_metrics, config, validation, panels, registry, api
-    ├── evals/                        # constants, records, runners, dispatch, queries, api
-    ├── prepare_*.py / train_*.py     # 数据集准备脚本与模型训练脚本
-    ├── data/                         # 6 个内置数据集 + custom/
-    ├── models/                       # 内置权重 + custom/ + custom_evaluators/
-    ├── state/                        # 10 个 JSON 持久化状态与训练历史文件
-    └── tests/                        # conftest + 7 个 pytest 测试模块
+    ├── server.py                     # FastAPI 主入口、中间件与路由注册
+    ├── app/                          # 注册、状态、路径、设备、进程调度与 Studio 指标
+    ├── api/                          # HTTP 路由与请求校验
+    ├── services/                     # 目录、资产管理、包校验、模板与工作室
+    ├── standards/                    # 功率预测、服务器故障检测数据规范与时序文件读写
+    ├── algorithms/Admin/<name>/versions/<version>/  # 版本代码、权重与元数据
+    ├── algorithms/uploads/           # 按组织、算法、版本和包摘要隔离
+    ├── scripts/                      # 资产迁移和统一训练入口
+    │   └── datasets/                 # 六类数据集准备脚本
+    ├── data/                         # 平台共享数据集
+    ├── state/                        # 上传目录索引与数据集状态
+    └── tests/                        # 后端回归测试
 ```
 
 ---
@@ -317,13 +315,9 @@ algoDemo/
 ### 3.6 后端文件持久化与并发锁架构
 
 - **时区规范**：后端全部时间戳采用东八区（`UTC+08:00`），格式 `isoformat(timespec="seconds")`。
-- **持久化状态文件（`backend/state/`）**：
-  - `real_state.json`：猫狗分类 3 个版本构建元数据 + `cat-dog-cls-bench` 评测记录（`ev-real-*`）。
-  - `dehaze_state.json`：4 个去雾算法版本元数据 + `dehaze-bench` 评测记录（`ev-dehaze-*`）。
-  - `custom_state.json`：`{datasets, algorithms, benchmarks, evals}`（自助资产与统一通道评测 `ev-custom-*`）。
-  - `power_forecast_evals.json`：功率预测评测记录数组（`ev-pf-*`，含完整 `vizPowerForecast`）。
-  - `server_fault_evals.json`：服务器故障检测评测记录数组（`ev-sf-*`，含完整 `vizServerFault`）。
-  - 训练日志：`power_state.json`、`power_lgbm_{autoreg,direct,hybrid}_state.json`、`server_fault_tcn_state.json`。
+- 内置算法的训练记录在各版本的 metadata/training.json，权重在各版本的 weights/。
+- 平台级 backend/state/custom_state.json 存放上传算法索引和自定义数据集状态。评测中心使用浏览器内模拟数据。
+
 - **四把并发锁及层级约定**：
   1. `eval_lock.EVAL_LOCK`：全进程唯一评测执行锁，5 条评测通道在真正推理与计分期间独占持有，保证延迟与显存峰值不被并发污染；等待期间任务状态保持 `queued`。
   2. `app_state._STATE_LOCK`：保护 `real_state.json` 与 `dehaze_state.json` 读写。
@@ -559,26 +553,15 @@ algoDemo/
 
 ### 6.1 应用初始化、中间件与路由注册优先级（`backend/server.py`）
 
-- **App**：`FastAPI(title="AlgoHub Real Backend", version="0.1.0", lifespan=_lifespan)`。
-- **Lifespan 启动钩子（`_lifespan`）**：仅在服务启动时触发（导入模块时不启动），分别调用 `ensure_matrix_evals_sf()` 与 `ensure_matrix_evals_pf()` 在后台守护线程中补齐缺失的 `(算法 × 基准)` 矩阵评测。
-- **中间件顺序**：
-  1. `GZipMiddleware(minimum_size=1000)`
-  2. `CORSMiddleware(allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])`
-- **路由注册顺序（硬约束）**：
-  1. `router_sf`（`server_fault_api.py`）与 `router_pf`（`power_forecast_api.py`）**必须**注册在通用路由 `/real-api/algorithms/Admin/{algo_name}/infer` 之前，否则会被通用去雾/自定义推理路由劫持。
-  2. `server.py` 核心路由（health、bootstrap、内置数据集、`Admin/random/infer`、`Admin/cat-dog-classifier/infer`、`Admin/{algo_name}/infer`）。
-  3. `evals_router`（`evals/api.py`）与 `standards_router`（`standards/api.py`）。
-  4. 模板下载、自助数据集/算法/基准 CRUD 与 Studio 路由。
+服务通过 server:app 启动，注册 GZip 和 CORS 中间件。先注册 api/server_fault.py 和 api/power_forecast.py，保证专用推理接口优先匹配。随后注册目录、数据集、算法、通用推理和 Studio 路由。评测中心由浏览器模拟，服务启动时不执行评测。
 
 ### 6.2 完整 HTTP 端点清单
 
-#### A. 系统、引导与评测标准目录
+#### A. 系统与引导
 | Method | Path | 入参 | 响应与状态码 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/real-api/health` | 无 | `200`: `{"ok": true, "hardware": str, "warmContainers": [...]}` |
-| `GET` | `/real-api/bootstrap` | 无 | `200`: `{algorithm, algorithms, dataset, datasets, benchmark, benchmarks, evals, realAlgoIds, realDatasetIds, realBenchmarkIds, warmContainers}`（自定义资产排在内置资产前，`Admin/random` 置末；`evals` 中剥离 `vizPowerForecast`/`vizServerFault` 减小体积）。`503`: 缺失 `real_state.json` 或 `cat-dog-dataset/meta.json` |
-| `GET` | `/real-api/standards` | 无 | `200`: `{"standards": EvalStandard[], "platformMetrics": StandardMetric[]}` |
-| `GET` | `/real-api/standards/{task}` | Path `task` | `200`: 单个 `EvalStandard`（合并 `platformMetrics`）；`404`: 不存在 |
+| `GET` | `/real-api/bootstrap` | 无 | 返回 algorithm、algorithms、dataset、datasets、realAlgoIds、realDatasetIds。缺少猫狗数据集元信息时返回 503。 |
 
 #### B. 内置数据集与时序标准数据集路由
 | Method | Path | 入参 | 响应与状态码 |
@@ -604,19 +587,11 @@ algoDemo/
 | `GET` | `/real-api/power-forecast/standard` & `/samples` | `samples`: `dataset`, `limit=5000` | 返回功率预测标准元信息、已发现数据集/算法列表及训练集样本清单 |
 | `GET` | `/real-api/server-fault/standard` & `/samples` | `samples`: `dataset`, `label?`, `limit=60` | 返回服务器故障检测标准元信息、状态定义、默认规格及训练集样本清单 |
 
-#### D. 评测任务调度与查询（`backend/evals/api.py`）
-| Method | Path | 入参 | 响应与状态码 |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/real-api/evals` | JSON `{algorithmId, algoVersion, benchmarkId, submittedBy="admin"}` | `200`: 已入队（`status="queued"`）的评测记录；`400`（跨通道不匹配或参数错误）/ `404` / `503` |
-| `GET` | `/real-api/evals` | 无 | `200`: 按 `custom → cat-dog → dehaze → pf → sf` 合并的评测记录列表 |
-| `GET` | `/real-api/evals/{eval_id}` | Path `eval_id` | `200`: 单条完整评测记录（含大体积 `vizPowerForecast`/`vizServerFault`）；`404` |
-
-#### E. 模板下载与自助资产 CRUD（`backend/custom_registry.py`）
+#### D. 模板下载与自助资产 CRUD（`backend/services/`）
 | Method | Path | 入参 | 响应与状态码 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/real-api/templates/dataset/{task}` | Query `part="train"\|"test"` | `200`: `application/zip` (`template-{task}-{part}.zip`) |
 | `GET` | `/real-api/templates/algorithm/{task}` | Path `task` | `200`: `application/zip` (`template-algo-{task}.zip`，含统一 `algo.yaml` 与 `predictor.py`) |
-| `GET` | `/real-api/templates/evaluator` | 无 | `200`: `text/x-python` (`evaluator_template.py`，符合 S6 契约) |
 | `POST` | `/real-api/datasets/validate` | Form `task`, `part`, `classes_json`, `dataset_id?`; File `zip_file` | `200`: `{ok, checks, header, previewRows, rows, files, classCounts, sizeBytes, contentHash}` |
 | `POST` | `/real-api/datasets` | Form `org, name, task, summary, classes_json, note, created_by`; File `zip_file` | `200`: 新建数据集卡片（发布 `train@v1.0`，`test: null`）；`400` |
 | `POST` | `/real-api/datasets/{org}/{name}/{part}` | Form `note, created_by`; File `zip_file` | `200`: 递增版本（`v{N}.0`）后的自定义数据集卡片；`400` |
@@ -626,10 +601,8 @@ algoDemo/
 | `POST` | `/real-api/algorithms` | Form `metadata_json`, `created_by`, `role`; File `package_file` | `200`: 自定义算法卡片（`role=="admin"` 直接 `ready`，否则 `pending_review`）；`400` |
 | `POST` | `/real-api/algorithms/{org}/{name}/approve` | Form `version` | `200`: 审批通过置 `ready` 后的版本记录；`404` |
 | `DELETE` | `/real-api/algorithms/{org}/{name}` | Path `org, name` | `200`: `{"ok": true}`（从 `custom_state.json` 移除算法与关联评测） |
-| `POST` | `/real-api/benchmarks` | Form `metadata_json`; File `evaluator_script?` | `200`: 经 S3 配置校验与 S6 脚本冒烟校验后创建的基准卡片；`400` |
-| `PATCH` | `/real-api/benchmarks/{bench_id}` | JSON `patch` | `200`: 更新后的基准卡片；若已有成功评测且修改了冻结字段返回 `400` |
 
-#### F. 低代码 Studio 后端引擎（`backend/studio_engine.py`）
+#### E. 低代码 Studio 后端引擎（`backend/services/studio_engine.py`）
 | Method | Path | JSON 入参 | 响应与状态码 |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/real-api/studio/run-sample` | `{nodes, edges, sampleIndex?, sampleCount=12}` | `200`: `{"nodes": { [nodeId]: {nodeId, type, status, latencyMs, summary, inputs, outputs, previewImage?, inputPreview?, gtImage?, gtLabel?, classification?, branches?} }}`；环路/缺上游报 `400` |
@@ -650,6 +623,8 @@ algoDemo/
 ---
 
 ## 7. 评测标准体系、数学公式与五通道执行引擎
+
+> 本章记录历史设计。当前评测中心由前端模拟，后端 standards/ 仅提供时序数据规范和文件读写。
 
 ### 7.1 六套已注册评测标准（`backend/standards/`）与五套规划标准
 
@@ -711,7 +686,7 @@ algoDemo/
 
 ## 8. 内置数据集、机器学习模型与初始化种子数据
 
-### 8.1 六个内置真实数据集（`backend/data/` & `prepare_*.py`）
+### 8.1 六个内置真实数据集（`backend/data/` & `backend/scripts/datasets/prepare_*.py`）
 
 | 数据集 ID | 任务 | 样本规模（训练 / 测试） | 来源与防泄漏协议 | 关联基准 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -724,7 +699,7 @@ algoDemo/
 
 ### 8.2 内置真实算法与权重资产（11 个后端算法 + 6 个前端入库算法）
 
-#### 后端 11 个真实可执行算法（`backend/models/`）
+#### 后端 11 个真实可执行算法（`backend/algorithms/Admin/`）
 1. **`Admin/cat-dog-classifier`**（PyTorch，自研）：`v1.0.0` ResNet-18（224px，1.5GB）、`v2.0.0` ResNet-50（224px，3.2GB）、`v3.0.0` ConvNeXt-Tiny（256px，4.0GB），均在猫狗训练集 2 epoch AdamW 微调。
 2. **`Admin/dehaze-dcp`**（NumPy，自研，CPU）：暗通道先验（`patch=15, omega=0.92, t0=0.12` + 积分图引导滤波 `r=24, eps=1e-3`）。
 3. **`Admin/dehaze-aodnet`**（PyTorch，0.5GB）：5 层多尺度拼接 CNN，12 epoch，MSE+0.2·L1。
@@ -740,7 +715,7 @@ algoDemo/
 #### 前端初始种子数据（`src/mock/`）
 - **组织/厂商（2 个）**：`Admin`（平台内部命名空间）、`FengyunShenlan`（浙江锋云深蓝科技有限公司，含完整入库申报信息）。
 - **演示用户（4 个）**：`admin`（管理员）、`regional`（华中区域账号）、`demo`（演示账号）、`zhang.ll`（锋云深蓝厂商账号）。
-- **6 项锋云深蓝巡检算法**（均为 `v0.1`、`pending_review`、带完整《算法标准 1.0》申报信息与 6 份 `.docx` 材料清单）：`LEDmeter`、`lightningmetermechnicalcount`、`terminalblock`、`LEDlight`、`openandcloseknob`、`outsideliquid`。
+- **6 项锋云深蓝巡检算法**（均为 `v0.1`、`ready`、已登记管理员审核通过，见[双盒实测](docs/inspection-comparison.md)）：`LEDmeter`、`lightningmetermechnicalcount`、`terminalblock`、`LEDlight`、`openandcloseknob`、`outsideliquid`。
 - **初始评测器（7 个）**：`pytorch-cls-evaluator`、`dehaze-psnr-ssim-evaluator`、`builtin-coco-detection`、`builtin-semantic-seg`、`custom-meter-ocr`（`uninitialized`）、`power-forecast-std-evaluator`、`server-fault-std-evaluator`。
 - **初始标签库（9 个）**：`真实部署`、`基线算法`、`高精度`、`实时推理`、`边缘端`、`新能源场站`、`可见光巡检`、`表计读数`、`状态识别`。
 
@@ -748,20 +723,12 @@ algoDemo/
 
 ## 9. 自动化测试体系与 1:1 复刻验收清单
 
-### 9.1 后端 `pytest` 测试套件（`backend/tests/`）
+### 9.1 后端回归测试
 
-运行命令：`cd backend; uv run pytest`
+在项目根目录执行 `uv --offline --directory backend run --no-sync python -m pytest tests -q`。
 
-| 测试文件 | 覆盖范围与核心不变量 |
-| :--- | :--- |
-| `conftest.py` | 注入 `backend/` 至 `sys.path`，在首次导入 `server` 前将 `ensure_matrix_evals_pf`/`sf` 置为空操作，阻断测试期启动全量矩阵评测 |
-| `test_standards.py` | 校验 6 套标准注册完整性、别名解析、单源一致性，并在最小 2 图合成数据集上端到端验证 4 类图像任务指标计算与 `/real-api/standards*` 路由 |
-| `test_detection_metrics.py` | 校验 `iou_xywh`、全点插值 `average_precision`、置信度排序、1-to-1 匹配、0-GT 类别处理及 COCO `mAP@[.5:.95]` 已知真值 |
-| `test_server_fault_metrics.py` | 校验并列感知 `_auc`（含与 $O(n_+ n_-)$ 暴力定义随机对齐）、`MIN_FAULT_RUN=3` 滤波、起病于第 0 分钟排除规则及规则基线因果性 |
-| `test_eval_validation.py` | 校验 S2 `validate_metrics`（NaN/Inf/bool/缺失必需项报错、多余键丢弃并写 `[warn]`、可选输出允许 `None`）及 Runner 失败不覆盖旧 `isLatestValid` |
-| `test_eval_api.py` | 通过内存 `eval_env` 与 `FakeThread` 隔离校验 `POST/GET /real-api/evals*` 5 通道分发优先级、状态码、合并顺序、模板接口、Studio 批评与 Lifespan 隔离 |
-| `test_eval_runners.py` | 纯内存 `isolated_env` 同步测试 `_run_eval_bg`/`_run_dehaze_eval_bg`/`_run_unified_eval_bg` 的状态流转、进度回调、`isLatestValid` 作用域与 `EVAL_LOCK` 串行排队语义 |
-| `test_s3_s5_s6.py` | 校验 S3 基准配置与冻结保护、S5 通用面板构造器、S6 自定义 `evaluator.py` 冒烟校验与 4 类图像算法模板 ZIP 的统一 `algo.yaml` + `standard` 结构 |
+- `test_assets.py` 覆盖评测中心路由移除、工作室流程、上传模板、图像打包、时序元数据和标签。
+- `test_isolation.py` 覆盖版本目录、进程与模块缓存隔离、缺失权重、上传包推理和跨算法导入。
 
 ### 9.2 1:1 复刻端到端验收清单
 

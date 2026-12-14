@@ -1,0 +1,20 @@
+{
+  "id": "Admin/cat-dog-classifier",
+  "version": "v2.0.0",
+  "entrypoint": "predictor.py",
+  "deliveryType": "python",
+  "config": {
+    "version": "v2.0.0",
+    "arch": "resnet50",
+    "weight_file": "v2.0.0_resnet50.pt",
+    "input_size": 224,
+    "gpu_mem": 3.2,
+    "changelog": "深层残差改进版：升级为 ResNet-50 主干并解冻顶层残差块，加入随机裁剪与颜色抖动增强，显著提升复杂背景精度",
+    "created_at": "2026-11-19T14:20:00+08:00",
+    "epochs": 2,
+    "lr": 0.0004,
+    "label_smoothing": 0.05,
+    "strong_aug": true
+  },
+  "weight": "v2.0.0_resnet50.pt"
+}

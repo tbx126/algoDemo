@@ -1,0 +1,17 @@
+{
+  "id": "Admin/power-lgbm-hybrid",
+  "name": "power-lgbm-hybrid",
+  "org": "Admin",
+  "task": "power-forecast",
+  "framework": "LightGBM",
+  "business": "production",
+  "summary": "物理名义功率曲线叠加风/光双 LightGBM 残差纠偏：5 小时 NWP 相位窗口 + 空气密度/结温修正 + 光伏夜间硬约束。",
+  "displayName": "新能源功率预测（物理先验 + LightGBM 残差）",
+  "tags": [
+    "LightGBM",
+    "物理混合",
+    "NWP纠偏"
+  ],
+  "order": 6,
+  "defaultVersion": "v1.0.0"
+}

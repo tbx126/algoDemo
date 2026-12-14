@@ -1,0 +1,365 @@
+{
+  "created": "2026-12-12T23:32:13+08:00",
+  "runs": [
+    {
+      "service": "LEDlight",
+      "source": "fixture",
+      "white": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 6,
+        "p50": 17.34,
+        "p95": 40.88
+      },
+      "black": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 6,
+        "p50": 22.08,
+        "p95": 44.31
+      },
+      "pairs": 12,
+      "validPairs": 12,
+      "equal": 12,
+      "statusDiff": 0
+    },
+    {
+      "service": "LEDmeter",
+      "source": "fixture",
+      "white": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 8,
+        "p50": 23.29,
+        "p95": 69.61
+      },
+      "black": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 8,
+        "p50": 20.08,
+        "p95": 60.13
+      },
+      "pairs": 12,
+      "validPairs": 12,
+      "equal": 12,
+      "statusDiff": 0
+    },
+    {
+      "service": "LEDmeter",
+      "source": "meters",
+      "white": {
+        "total": 6,
+        "returned": 4,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 93.76,
+        "p95": 125.56
+      },
+      "black": {
+        "total": 6,
+        "returned": 4,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 73.98,
+        "p95": 109.02
+      },
+      "pairs": 6,
+      "validPairs": 4,
+      "equal": 4,
+      "statusDiff": 0
+    },
+    {
+      "service": "keyholeknob",
+      "source": "fixture",
+      "white": {
+        "total": 6,
+        "returned": 0,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 76.96,
+        "p95": 109.66
+      },
+      "black": {
+        "total": 6,
+        "returned": 0,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 66.41,
+        "p95": 122.08
+      },
+      "pairs": 6,
+      "validPairs": 0,
+      "equal": 0,
+      "statusDiff": 0
+    },
+    {
+      "service": "keyholeknobwithsilver",
+      "source": "fixture",
+      "white": {
+        "total": 6,
+        "returned": 0,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 27.18,
+        "p95": 35.27
+      },
+      "black": {
+        "total": 6,
+        "returned": 0,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 24.5,
+        "p95": 42.89
+      },
+      "pairs": 6,
+      "validPairs": 0,
+      "equal": 0,
+      "statusDiff": 0
+    },
+    {
+      "service": "knobwithred",
+      "source": "fixture",
+      "white": {
+        "total": 6,
+        "returned": 0,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 17.9,
+        "p95": 29.88
+      },
+      "black": {
+        "total": 6,
+        "returned": 0,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 23.94,
+        "p95": 32.81
+      },
+      "pairs": 6,
+      "validPairs": 0,
+      "equal": 0,
+      "statusDiff": 0
+    },
+    {
+      "service": "knobwithwhite",
+      "source": "fixture",
+      "white": {
+        "total": 6,
+        "returned": 0,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 22.17,
+        "p95": 37.07
+      },
+      "black": {
+        "total": 6,
+        "returned": 0,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 20.44,
+        "p95": 34.11
+      },
+      "pairs": 6,
+      "validPairs": 0,
+      "equal": 0,
+      "statusDiff": 0
+    },
+    {
+      "service": "lightningmeter",
+      "source": "fixture",
+      "white": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 3,
+        "p50": 126.62,
+        "p95": 166.4
+      },
+      "black": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 3,
+        "p50": 131.82,
+        "p95": 174.03
+      },
+      "pairs": 12,
+      "validPairs": 12,
+      "equal": 12,
+      "statusDiff": 0
+    },
+    {
+      "service": "lightningmeter",
+      "source": "gauges",
+      "white": {
+        "total": 10,
+        "returned": 9,
+        "labelled": 0,
+        "hits": 0,
+        "p50": 97.84,
+        "p95": 137.35
+      },
+      "black": {
+        "total": 10,
+        "returned": 9,
+        "labelled": 0,
+        "hits": 0,
+        "p50": 92.42,
+        "p95": 156.08
+      },
+      "pairs": 10,
+      "validPairs": 9,
+      "equal": 9,
+      "statusDiff": 0
+    },
+    {
+      "service": "mechnicalcount",
+      "source": "fixture",
+      "white": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 3,
+        "p50": 25.71,
+        "p95": 67.09
+      },
+      "black": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 3,
+        "p50": 20.49,
+        "p95": 67.86
+      },
+      "pairs": 12,
+      "validPairs": 12,
+      "equal": 12,
+      "statusDiff": 0
+    },
+    {
+      "service": "mechnicalcount",
+      "source": "meters",
+      "white": {
+        "total": 6,
+        "returned": 1,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 77.47,
+        "p95": 109.41
+      },
+      "black": {
+        "total": 6,
+        "returned": 1,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 78.36,
+        "p95": 97.31
+      },
+      "pairs": 6,
+      "validPairs": 1,
+      "equal": 1,
+      "statusDiff": 0
+    },
+    {
+      "service": "openandcloseknob",
+      "source": "fixture",
+      "white": {
+        "total": 6,
+        "returned": 4,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 43.08,
+        "p95": 63.01
+      },
+      "black": {
+        "total": 6,
+        "returned": 4,
+        "labelled": 6,
+        "hits": 0,
+        "p50": 49.89,
+        "p95": 67.84
+      },
+      "pairs": 6,
+      "validPairs": 4,
+      "equal": 4,
+      "statusDiff": 0
+    },
+    {
+      "service": "outsideliquid",
+      "source": "fixture",
+      "white": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 1,
+        "p50": 22.71,
+        "p95": 50.21
+      },
+      "black": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 1,
+        "p50": 21.88,
+        "p95": 37.12
+      },
+      "pairs": 12,
+      "validPairs": 12,
+      "equal": 12,
+      "statusDiff": 0
+    },
+    {
+      "service": "outsideliquid",
+      "source": "gauges",
+      "white": {
+        "total": 10,
+        "returned": 10,
+        "labelled": 0,
+        "hits": 0,
+        "p50": 22.05,
+        "p95": 33.52
+      },
+      "black": {
+        "total": 10,
+        "returned": 10,
+        "labelled": 0,
+        "hits": 0,
+        "p50": 22.75,
+        "p95": 31.21
+      },
+      "pairs": 10,
+      "validPairs": 10,
+      "equal": 10,
+      "statusDiff": 0
+    },
+    {
+      "service": "terminalblock",
+      "source": "fixture",
+      "white": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 6,
+        "p50": 14.57,
+        "p95": 31.67
+      },
+      "black": {
+        "total": 12,
+        "returned": 12,
+        "labelled": 12,
+        "hits": 6,
+        "p50": 18.58,
+        "p95": 26.38
+      },
+      "pairs": 12,
+      "validPairs": 12,
+      "equal": 12,
+      "statusDiff": 0
+    }
+  ]
+}

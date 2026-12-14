@@ -1,0 +1,25 @@
+{
+  "id": "Admin/dehaze-deanet",
+  "name": "dehaze-deanet",
+  "org": "Admin",
+  "task": "image-dehazing",
+  "framework": "PyTorch",
+  "business": "other",
+  "summary": "现代强基线去雾算法（Chen et al., IEEE TIP 2024）：结合高频细节增强块（DEBlock）、内容引导注意力（CGA）与多尺度 U-Net，兼具高 PSNR 与清晰纹理恢复。",
+  "displayName": "细节增强注意力去雾（DEA-Net）",
+  "tags": [
+    "真实部署",
+    "高精度"
+  ],
+  "labels": [
+    "轻雾",
+    "中雾",
+    "浓雾"
+  ],
+  "order": 4,
+  "defaultVersion": "v1.0.0",
+  "selfDeveloped": false,
+  "likes": 12,
+  "evalCount": 0,
+  "updatedAt": "2026-11-20T10:00:00+08:00"
+}

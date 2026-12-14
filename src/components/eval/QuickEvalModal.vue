@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { CircleAlert, CircleCheck, FlaskConical, Lock } from 'lucide-vue-next'
-import { ApiError, createEval, listAlgorithms, listBenchmarks } from '@/api'
+import { ApiError } from '@/api'
 import type { EvalRun } from '@/types'
-import { useAsync } from '@/utils/useAsync'
+import { useEvalForm } from '@/components/eval/useEvalForm'
 import { TASKS } from '@/utils/meta'
 import { algoFullLabel } from '@/utils/display'
 import { toast } from '@/stores/toast'
@@ -24,37 +24,11 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
-const { data: algos, reload: reloadAlgos } = useAsync(() => listAlgorithms({ pageSize: 999 }))
-const { data: benches, reload: reloadBenches } = useAsync(() => listBenchmarks())
-
-const form = reactive({
-  bench: '',
-  algo: '',
-  version: '',
-  batch: 16,
-  fp16: true,
-  seed: 42,
-})
-const submitting = ref(false)
+const { form, algo, bench, versions, ver, defaultVersion, universal, compatible, benchOptions, algoOptions, submitting, submitEval } = useEvalForm()
 const openDetailAfter = ref(Boolean(props.navigateOnSubmit))
-
-const isUniversal = (id?: string) => id === 'Admin/random'
-const bench = computed(() => benches.value?.find((b) => b.id === form.bench))
-const algo = computed(() => algos.value?.items.find((a) => a.id === form.algo))
-const versions = computed(() => algo.value?.versions ?? [])
-const ver = computed(() => versions.value.find((v) => v.version === form.version))
-
-const benchOptions = computed(() =>
-  (benches.value ?? []).filter((b) => !algo.value || isUniversal(algo.value.id) || b.task === algo.value.task),
-)
-const algoOptions = computed(() =>
-  (algos.value?.items ?? []).filter((a) => !bench.value || isUniversal(a.id) || a.task === bench.value.task),
-)
 
 watch(open, (val) => {
   if (!val) return
-  void reloadAlgos()
-  void reloadBenches()
   form.bench = props.initialBenchId ?? ''
   form.algo = props.initialAlgoId ?? ''
   form.version = props.initialVersion ?? ''
@@ -65,26 +39,14 @@ watch(open, (val) => {
     if (match) form.algo = match.id
   }
   if (form.algo && !form.version) {
-    form.version = versions.value.find((v) => v.status === 'ready')?.version ?? ''
+    form.version = defaultVersion.value
   }
 })
 
 watch(
-  () => form.algo,
-  () => {
-    if (!versions.value.some((v) => v.version === form.version)) {
-      form.version = versions.value.find((v) => v.status === 'ready')?.version ?? ''
-    }
-    if (bench.value && algo.value && !isUniversal(algo.value.id) && bench.value.task !== algo.value.task) {
-      form.bench = ''
-    }
-  },
-)
-
-watch(
   () => form.bench,
   () => {
-    if (bench.value && algo.value && !isUniversal(algo.value.id) && bench.value.task !== algo.value.task) {
+    if (bench.value && algo.value && !compatible.value) {
       form.algo = ''
       form.version = ''
     }
@@ -100,10 +62,10 @@ const checks = computed(() => {
     })
   }
   if (algo.value && bench.value) {
-    const ok = isUniversal(algo.value.id) || algo.value.task === bench.value.task
+    const ok = compatible.value
     out.push({
       ok,
-      text: isUniversal(algo.value.id) ? '通用随机基线，兼容任意评测基准' : ok ? '任务类型匹配' : '任务类型不匹配',
+      text: universal.value ? '通用随机基线，兼容任意评测基准' : ok ? '任务类型匹配' : '任务类型不匹配',
     })
   }
   return out
@@ -113,14 +75,8 @@ const ready = computed(() => Boolean(form.algo && form.version && form.bench && 
 
 async function submit() {
   if (!ready.value) return
-  submitting.value = true
   try {
-    const run = await createEval({
-      algorithmId: form.algo,
-      algoVersion: form.version,
-      benchmarkId: form.bench,
-      params: { batch_size: form.batch, fp16: form.fp16, seed: form.seed },
-    })
+    const run = await submitEval()
     toast(`评测任务 ${run.id} 已提交，正在演示评测…`)
     open.value = false
     emit('submitted', run)
@@ -129,8 +85,6 @@ async function submit() {
     }
   } catch (e) {
     toast(e instanceof ApiError ? e.message : '提交失败', 'error')
-  } finally {
-    submitting.value = false
   }
 }
 </script>

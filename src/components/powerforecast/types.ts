@@ -29,25 +29,3 @@ export interface PfCase {
   nmae?: number
   peakErrMw?: number
 }
-
-export interface PfBaseline {
-  key: string
-  name: string
-  accuracy: number
-  nrmse: number
-}
-
-export interface PfEvalVizData {
-  lookback: number
-  horizon: number
-  /** 光伏考核时段 [起, 止]（含） */
-  solarEvalHours: [number, number]
-  evalHours: number
-  baselines: PfBaseline[]
-  cases: PfCase[]
-  horizonCurve: { hour: number; nrmse: number; nmae: number; nominal: number; persistence: number }[]
-  diurnalCurve: { hour: number; gt: number; pred: number }[]
-  errorCdf: { mw: number; pct: number }[]
-  history: { epoch: number; train_loss: number; val_loss: number; val_acc: number }[]
-  bestEpoch?: number | null
-}

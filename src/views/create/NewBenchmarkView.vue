@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Download, Lock, Plus, Sparkles, Trash2, Trophy } from 'lucide-vue-next'
-import { ApiError, createBenchmark, getStandard, listDatasets, listEvaluators } from '@/api'
+import { Lock, Plus, Sparkles, Trash2, Trophy } from 'lucide-vue-next'
+import { ApiError, createBenchmark, getStandard, listDemoDatasets, listEvaluators } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
 import { toast } from '@/stores/toast'
@@ -10,12 +10,11 @@ import { BUILTIN_TASKS, TASKS, latencyLabel } from '@/utils/meta'
 import { PLANNED_STANDARDS } from '@/utils/plannedStandards'
 import type { EvalStandard, MetricDef, StandardMetric } from '@/types'
 import StateView from '@/components/ui/StateView.vue'
-import FakeUpload from '@/components/ui/FakeUpload.vue'
 
 const route = useRoute()
 const router = useRouter()
 const { can, user } = useSession()
-const { data: dsList } = useAsync(() => listDatasets({ pageSize: 999 }))
+const { data: dsList } = useAsync(() => listDemoDatasets({ pageSize: 999 }))
 const { data: evList } = useAsync(() => listEvaluators())
 
 /** 性能指标：耗时按任务称为单图 / 单窗口 / 单样本 */
@@ -48,7 +47,6 @@ const f = reactive({
   description: '',
   evaluatorKind: 'builtin' as 'builtin' | 'custom',
   evaluatorId: '',
-  script: null as { name: string; size: number; file?: File } | null,
   /** 自定义评测器模式下的自由指标 */
   customMetrics: [{ key: 'score', label: '得分', higherIsBetter: true, primary: true }] as MetricDef[],
   /** 标准勾选模式下的已选指标 key、主指标、面板与参数 */
@@ -159,8 +157,7 @@ const valid = computed(() => {
       f.displayName.trim() &&
       f.displayName.trim().length <= TITLE_MAX &&
       f.description.trim().length <= DESC_MAX &&
-      metricsOk &&
-      (f.evaluatorKind === 'builtin' || f.script),
+      metricsOk,
   )
 })
 const submitting = ref(false)
@@ -183,7 +180,6 @@ async function submit() {
       params: useStandardMode.value ? { ...f.params } : undefined,
       standardVersion: currentStd.value?.version ?? null,
       org: ds.value.org,
-      evaluatorScript: f.evaluatorKind === 'custom' ? f.script?.file : undefined,
     })
     toast('评测基准已创建')
     router.push(`/benchmarks/${b.id}`)
@@ -211,7 +207,7 @@ function fillExample() {
   <div class="container-page max-w-3xl pt-8">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="min-w-0 flex-1">
-        <h1 class="flex items-center gap-2 text-2xl font-semibold text-gray-900 dark:text-white"><Trophy class="size-6 text-amber-500" />新建评测基准</h1>
+        <h1 class="flex items-center gap-2 text-2xl font-semibold text-gray-900 dark:text-white"><Trophy class="size-6 text-amber-500" />新建模拟评测基准</h1>
         <p class="mt-1 text-sm text-gray-500">选择数据集后自动加载所属评测标准，勾选指标、主指标、可视化面板与参数即可完成配置。</p>
       </div>
       <button v-if="can.createBenchmark" type="button" class="btn-default shrink-0" @click="fillExample">
@@ -278,21 +274,12 @@ function fillExample() {
             </label>
             <label class="flex cursor-pointer gap-2 rounded-lg border p-3 text-sm" :class="f.evaluatorKind === 'custom' ? 'border-brand-500 ring-2 ring-brand-500/20' : 'border-gray-200 dark:border-gray-700'">
               <input v-model="f.evaluatorKind" type="radio" value="custom" class="mt-0.5 accent-brand-600" />
-              <span><span class="block font-medium">自定义评测器</span><span class="text-xs text-gray-500">上传遵守 S6 契约的 evaluator.py</span></span>
+              <span><span class="block font-medium">自定义评测器</span><span class="text-xs text-gray-500">自行配置模拟展示指标，无需上传脚本</span></span>
             </label>
           </div>
 
-          <div v-if="!selectedEvaluator && f.evaluatorKind === 'custom'" class="mt-3 space-y-2">
-            <div class="flex items-center justify-between text-xs">
-              <span class="text-gray-500">支持声明 <code class="mono">METRICS</code> / <code class="mono">PANELS</code> 并实现 <code class="mono">evaluate()</code></span>
-              <a href="/real-api/templates/evaluator" class="inline-flex items-center gap-1 text-brand-600 hover:underline dark:text-brand-400">
-                <Download class="size-3.5" />下载 evaluator.py 模板
-              </a>
-            </div>
-            <FakeUpload v-model="f.script" accept=".py" label="上传自定义评测器脚本 (evaluator.py)" hint="上传时将执行导入、声明与样例冒烟三项检查" />
-          </div>
-          <p v-if="plannedOnly && !(f.evaluatorKind === 'custom' && f.script)" class="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
-            {{ TASKS[ds.task].label }}目前采用规划标准，未上传自定义脚本时将以演示模式计算。
+          <p v-if="plannedOnly" class="mt-1.5 text-xs text-amber-700 dark:text-amber-300">
+            {{ TASKS[ds.task].label }}目前采用规划标准，指标由浏览器模拟生成。
           </p>
         </div>
 

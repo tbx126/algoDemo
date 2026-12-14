@@ -94,6 +94,9 @@ export interface User {
 export type AlgoVersionStatus = 'submitted' | 'pending_review' | 'rejected' | 'building' | 'ready' | 'failed'
 
 export interface AlgoVersion {
+  deliveryType?: 'white' | 'black' | 'dual'
+  reviewedBy?: string
+  reviewedAt?: string
   version: string // v1.2.0
   status: AlgoVersionStatus
   createdAt: string
@@ -496,10 +499,6 @@ export interface EvalRun {
   perClassLabel?: string
   /** 通用数据驱动可视化面板（按 PanelKind 渲染，跨任务复用） */
   panels?: EvalPanel[]
-  /** 服务器故障检测标准：统一评测器输出的折线图数据 */
-  vizServerFault?: import('@/components/serverfault/types').ServerFaultViz
-  vizPowerForecast?: import('@/components/powerforecast/types').PfEvalVizData
-  errorSamples?: { fileName: string; url: string; groundTruth: string; predicted: string; confidence: number }[]
   logs: string[]
   error?: string
 }

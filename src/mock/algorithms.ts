@@ -2,7 +2,7 @@
  * 入库算法：浙江锋云深蓝科技有限公司《六项巡检算法入库材料》（2026-11-18）
  * 数据来源：01 厂商材料与算法基础信息申报表、02 算法说明与使用边界、03 算法接口对接说明、
  *          04 模型说明与权重文件清单、05 部署运维与配置说明、06 六项算法原理说明。
- * 材料中未提供的信息（如算法分类编码、封面、性能压测、权重与镜像文件）保持为空，不做虚构。
+ * 双版本已核验，公开目录仅保留交付元信息。
  */
 import type { AlgoDeclaration, AlgoFile, AlgoVersion, Algorithm, TaskType } from '@/types'
 import { fakeSha } from '@/utils/format'
@@ -13,14 +13,22 @@ const SUBMITTED_AT = '2026-11-18T10:00:00+08:00'
 const SUBMITTER = 'zhang.ll'
 const IMAGE_TAG = 'inspection-six:0.1.0-cu126-20261118'
 const MiB = 1024 * 1024
+const weightBytes: Record<string, number> = {
+  "LEDlight": 2990913,
+  "LEDmeter": 5677308,
+  "lightningmetermechnicalcount": 221836353,
+  "openandcloseknob": 33411756,
+  "outsideliquid": 45077680,
+  "terminalblock": 2968897
+}
 
 /** 六项算法共用的交付文档（入库材料包中的实际文件与大小） */
 const DOCS: { key: string; file: string; size: number }[] = [
   { key: 'basicForm', file: '01_厂商材料与算法基础信息申报表.docx', size: 60425 },
   { key: 'manual', file: '02_算法说明与使用边界.docx', size: 48397 },
-  { key: 'apiDoc', file: '03_算法接口对接说明.docx', size: 51691 },
+  { key: 'apiDoc', file: '03_算法接口对接说明.docx', size: 39569 },
   { key: 'modelDoc', file: '04_模型说明与12个权重文件清单.docx', size: 56024 },
-  { key: 'deployManual', file: '05_部署运维与配置说明.docx', size: 54318 },
+  { key: 'deployManual', file: '05_部署运维与配置说明.docx', size: 40159 },
   { key: 'whitepaper', file: '06_六项算法原理说明.docx', size: 44898 },
 ]
 
@@ -43,9 +51,6 @@ interface Seed {
   output: string
   limit: string
   extraFields: string // 响应中的可选附加字段
-  code: string[]
-  models: { file: string; mib: number; structure: string; params: string; preprocess: string }[]
-  outputMapping: string
   metrics: { name: string; value: string }[]
   labels: string[]
   resultExample: string
@@ -62,9 +67,6 @@ const SEEDS: Seed[] = [
     output: '数字字符串，保留小数点与前导零',
     limit: '需要清晰完整的数字窗口；反光、断笔或小数点过小可能漏检。',
     extraFields: '不返回置信度',
-    code: ['Code/LED_algorithm.py'],
-    models: [{ file: 'Model/LED_red.pt', mib: 5.41, structure: 'OBBModel', params: '2,663,652', preprocess: '按区域裁剪BGR图像，等比例缩放至高160，再由Ultralytics OBB预测器预处理；推理尺寸160。' }],
-    outputMapping: '定向框、类别ID、检测置信度；以横向位置排序拼接。类别0～9为数字、10为point并映射为“.”。未检出为失败，不补0。',
     metrics: [{ name: '红色LED数显', value: 'P 97.14%；R 99.38%；mAP50 99.39%；mAP50–95 96.70%' }],
     labels: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.'],
     resultExample: '"41.14"',
@@ -79,13 +81,6 @@ const SEEDS: Seed[] = [
     output: '电流表为数值；放电计数为数字字符串',
     limit: '需分别配置完整表盘和计数窗口；现有计数样图014被识别为04。',
     extraFields: '不返回置信度',
-    code: ['Code/full_algorithm_lightning.py', 'Code/mechanical_algorithm.py'],
-    models: [
-      { file: 'Model/lightning_meter.pt', mib: 5.62, structure: 'OBBModel（电流表检测）', params: '2,662,092', preprocess: '整表盘区域送入YOLO OBB；conf=0.3、iou=0.6。' },
-      { file: 'Model/lightning_meter.pth', mib: 200.58, structure: 'ResCRNN（电流表OCR）', params: '17,512,310', preprocess: '文字框包围区域裁剪，BGR转RGB再灰度化；Resize为32×128；均值0.5、标准差0.5归一化，输入N×1×32×128。' },
-      { file: 'Model/mechnical.pt', mib: 5.36, structure: 'OBBModel（放电计数）', params: '2,663,457', preprocess: '按区域裁剪，等比例缩放至高256；推理尺寸256。' },
-    ],
-    outputMapping: '表盘检测类别0=pointer、1=scale、2=text；OCR贪心CTC解码。计数类别0～9为数字，按横向位置拼接。',
     metrics: [
       { name: '避雷器电流表', value: 'P 96.82%；R 97.26%；mAP50 98.00%；mAP50–95 78.51%' },
       { name: '放电计数', value: 'P 89.32%；R 94.76%；mAP50 96.12%；mAP50–95 90.78%' },
@@ -103,9 +98,6 @@ const SEEDS: Seed[] = [
     output: 'On=1，Off=0，其他标签=2；附标签与分类置信度',
     limit: '一处区域对应一个压板；分类结果不能用作设备存在性判断。',
     extraFields: 'label、confidence',
-    code: ['Code/terminal_block.py'],
-    models: [{ file: 'Model/terminal_block.pt', mib: 2.83, structure: 'ClassificationModel', params: '1,440,850', preprocess: '区域BGR数组由Ultralytics分类预测器进行颜色转换、缩放/裁剪及张量处理；模型尺寸224。' }],
-    outputMapping: '类别概率向量；0=Off、1=On，取top1；业务On→1、Off→0，其他标签→2。',
     metrics: [{ name: '柱状压板', value: 'Top-1 100.00%' }],
     labels: ['On', 'Off'],
     resultExample: '1',
@@ -120,9 +112,6 @@ const SEEDS: Seed[] = [
     output: '亮=1、灭=0；附颜色、原始标签和置信度',
     limit: '过曝、反光或环境光可能混淆亮灭；on/off标签对应空颜色字符串。',
     extraFields: 'label、color、confidence',
-    code: ['Code/LED_light.py'],
-    models: [{ file: 'Model/LED_light.pt', mib: 2.85, structure: 'ClassificationModel', params: '1,451,098', preprocess: '区域BGR数组由Ultralytics分类预测器处理；模型尺寸224。' }],
-    outputMapping: '类别依次为greenoff、greenon、off、on、redoff、redon、whiteoff、whiteon、yellowoff、yellowon；解析末尾on/off，剩余前缀为color。',
     metrics: [{ name: 'GIS状态灯', value: 'Top-1 100.00%' }],
     labels: ['greenoff', 'greenon', 'off', 'on', 'redoff', 'redon', 'whiteoff', 'whiteon', 'yellowoff', 'yellowon'],
     resultExample: '1',
@@ -137,9 +126,6 @@ const SEEDS: Seed[] = [
     output: '从0开始的档位编号；附角度与检测置信度',
     limit: '外观模型与knobtype分别配置，档位文字含义需点位确认。',
     extraFields: 'angle、confidence',
-    code: ['Code/knobrecognition.py'],
-    models: [{ file: 'Model/knobopenandclose.pt', mib: 7.7, structure: 'OBBModel', params: '2,661,702', preprocess: '区域送入Ultralytics OBB，conf=0.5；各外观尺寸配置见模型结构与参数核对.json。' }],
-    outputMapping: '每区域选择最高置信度框，几何长边计算角度，按knobtype阈值分档；结果等于严格大于阈值的数量。',
     metrics: [{ name: '开合旋钮', value: 'P 96.91%；R 97.06%；mAP50 98.28%；mAP50–95 97.53%' }],
     labels: ['旋钮'],
     resultExample: '1',
@@ -154,30 +140,11 @@ const SEEDS: Seed[] = [
     output: '一位小数读数；附类别、基础刻度、偏移和分类置信度',
     limit: '需现场核定刻度和单位；当前结果不自动转换为百分比或体积。',
     extraFields: 'class_id、class_value、offset、confidence',
-    code: ['Code/liquidmeter_continuous_outside.py'],
-    models: [{ file: 'Model/outsideliquid.pt', mib: 42.99, structure: 'GaugeResNet18', params: '11,251,026', preprocess: 'BGR转RGB；等比例缩放填充到128×320（BICUBIC，背景RGB(30,34,30)）；/255后按ImageNet均值方差归一化，输入N×3×320×128。' }],
-    outputMapping: '输出logits[N,17]与offset[N,1]；类别对应1.0～9.0（步长0.5），偏移截断到[-0.7,0.7]，读数=基础刻度+偏移×0.5，保留一位小数。',
     metrics: [{ name: '主变油位', value: 'P 95.2%' }],
     labels: Array.from({ length: 17 }, (_, i) => (1 + i * 0.5).toFixed(1)),
     resultExample: '4.6',
   },
 ]
-
-/** 06 六项算法原理说明（按算法摘录） */
-const PRINCIPLES: Record<string, string> = {
-  LEDmeter:
-    '使用定向目标框检测数字。图像按固定高度等比例缩放，预测 conf=0.5、agnostic_nms=True，按检测框左侧横坐标排序，映射为字符并拼接；包含小数点类别。拼接后校验可形成有限数值，但返回字符串以保留前导零。没有补字、缺位纠正或固定长度填充，漏检可能形成合法但错误的数字串。',
-  lightningmetermechnicalcount:
-    '电流表：YOLO OBB 检测指针、刻度与文字，ResCRNN（残差卷积 + 双向 LSTM + LayerNorm，贪心 CTC 解码）识别刻度文本；通过刻度与文字的空间关系配对、拟合刻度圆弧、计算指针与刻度角度得到读数。指针候选按距图像中心距离选择；刻度不足、文字无法解析或几何条件不成立会影响结果；单位取决于表盘及点位语义，不做工程单位换算。放电计数：定向框检测数字，按横坐标排序拼接，只包含数字类别。',
-  terminalblock:
-    '对单目标区域做图像分类，取最高概率类别并映射 On / Off。分类概率仅描述给定输入上的类别响应，未训练设备存在性判定，非目标区域也可能得到高概率类别。',
-  LEDlight:
-    '对单目标区域做图像分类，以类别后缀 on / off 得到亮灭，以前缀得到颜色。分类概率仅描述给定输入上的类别响应，非目标区域也可能得到高概率类别。',
-  openandcloseknob:
-    '五个外观模型分别检测旋钮定向框，多个候选时取最高置信度目标；由定向框边长关系确定方向并计算角度，按 knobtype 阈值转换为从 0 开始的档位索引。不解析面板文字；相同角度规则不代表不同设备具有相同档位语义。',
-  outsideliquid:
-    'GaugeResNet18：卷积 stem 与四级残差块（每级两个 BasicBlock，通道 64/128/256/512），全局平均池化后分别接 17 类分类头与偏移回归头。分类头定位 0.5 间距的基础刻度，回归头在该刻度附近修正。模型不输出液体体积或百分比。',
-}
 
 /**
  * 算法卡片 = 面向使用者的说明文档：做什么、怎么调用、输出什么、效果如何、模型细节、已知局限。
@@ -189,10 +156,6 @@ function readme(s: Seed): string {
 
 识别${s.target}，返回${s.output}。
 
-## 工作原理
-
-${PRINCIPLES[s.serviceCode] ?? s.method}
-
 ## 调用方式
 
 \`POST /Inspection_service_visible_light\`（multipart/form-data），按点位矩形区域逐区域返回结果；\`GET /health\` 查看服务状态与已加载模型。
@@ -200,7 +163,7 @@ ${PRINCIPLES[s.serviceCode] ?? s.method}
 | 字段 | 说明 |
 | --- | --- |
 | image | 当前图像，建议 JPEG / PNG |
-| serviceCode | \`${s.serviceCode}\`（区分大小写） |
+| serviceCode | \`${s.serviceCode === 'lightningmetermechnicalcount' ? 'lightningmeter / mechnicalcount' : s.serviceCode}\`（区分大小写） |
 | recognition_config | JSON，含非空 recognition_areas 列表；区域编号不可重复 |
 | tempImage | 可选模板图；提供时区域坐标基于模板，confidence=low 时需人工复核 |
 ${knob ? '| knobtype | 必填，0～6，角度分档规则（见下表） |\n' : ''}
@@ -238,24 +201,16 @@ ${
 }
 ## 性能
 
-> 厂商自测指标，未经平台评测复核；平台评测成绩见右侧。
+> 厂商自测指标。平台双版本测试采用独立样本，详见“双盒评测”。
 
 | 算法或子类型 | 指标 |
 | --- | --- |
 ${s.metrics.map((m) => `| ${m.name} | ${m.value} |`).join('\n')}
 
 
-## 模型
+## 版本与使用边界
 
-| 权重文件 | 结构 | 参数个数 |
-| --- | --- | --- |
-${s.models.map((m) => `| \`${m.file.replace('Model/', '')}\` | ${m.structure} | ${m.params} |`).join('\n')}
-
-- 预处理：${s.models.map((m) => m.preprocess).join(' ')}
-- 输出解析：${s.outputMapping}
-- 精度：float32；未交付 FP16 / INT8 量化模型、ONNX 或 TensorRT 文件
-
-> 使用要求与已知局限、运行环境与资源见“申报信息”；权重文件与镜像见“文件与版本”。
+白盒源码和第三方保护镜像分别存放。平台只提供实测结果和识别接口。管理员审核针对交付材料，现场验收需使用与设备匹配的标注数据。
 `
 }
 
@@ -298,28 +253,29 @@ function declaration(s: Seed): AlgoDeclaration {
   }
 }
 
-function files(s: Seed): AlgoFile[] {
-  return [
-    ...s.code.map((p) => ({ path: p, size: 0, kind: 'code' as const })),
-    ...s.models.map((m) => ({ path: m.file, size: Math.round(m.mib * MiB), kind: 'weights' as const })),
-    ...DOCS.map((d) => ({ path: `docs/${d.file}`, size: d.size, kind: 'doc' as const })),
-  ]
+function files(): AlgoFile[] {
+  return DOCS.map(d => ({ path: `docs/${d.file}`, size: d.size, kind: 'doc' }))
 }
 
 function version(s: Seed): AlgoVersion {
   return {
     version: 'v0.1',
-    status: 'pending_review',
+    status: 'ready',
+    reviewedBy: 'admin',
+    reviewedAt: '2026-12-12T23:32:13+08:00',
+    reviewNote: '管理员审核通过 · 业主源码与第三方保护镜像均已核对。入库审核不代表现场验收。',
+    deliveryType: 'dual',
     createdAt: SUBMITTED_AT,
     createdBy: SUBMITTER,
     changelog: '首次入库（六项巡检算法入库材料 2026-11-18）',
-    weightsSize: Math.round(s.models.reduce((a, m) => a + m.mib, 0) * MiB),
+    weightsSize: weightBytes[s.serviceCode] ?? 0,
     baseImage: IMAGE_TAG,
     gpuMem: 8,
     buildLog: [
-      '[review] 厂商入库材料已登记，等待管理员审核',
-      `[review] 交付方式：GPU Docker 离线镜像 ${IMAGE_TAG}；本次材料包仅含 6 份文档，未包含镜像 tar 与权重文件`,
-      '[review] 厂商说明：未执行本地 GPU 验证，尚未完成目标服务器压测',
+      '[review] 2026-12-12 · admin 审核通过 · 双版本材料入库',
+      `[white] ${IMAGE_TAG} · 业主源码与权重独立保管`,
+      '[black] inspection-six-protected:0.1.0-cu126-20261201 · 保护镜像',
+      '[verify] 两份归档 SHA-256 与镜像层已核对 · 实测结果见双盒评测',
     ],
   }
 }
@@ -479,15 +435,14 @@ export const algorithms: Algorithm[] = [
     readme: readme(s),
     likes: 0,
     evalCount: 0,
-    updatedAt: SUBMITTED_AT,
+    updatedAt: '2026-12-12T23:32:13+08:00',
     versions: [version(s)],
-    files: files(s),
+    files: files(),
     algoYaml: `name: ${s.serviceCode}
 version: 0.1
 task: ${s.task}
 framework: PyTorch
-entry: service.py
-service_code: ${s.serviceCode}
+service_codes: ${s.serviceCode === 'lightningmetermechnicalcount' ? '[lightningmeter, mechnicalcount]' : s.serviceCode}
 base_image: ${IMAGE_TAG}
 http:
   port: 6899
@@ -497,8 +452,8 @@ resources:
   cpu: 4
   memory: 8GB
   disk: 40GB
-weights:
-${s.models.map((m) => `  - ${m.file}  # ${m.mib} MiB`).join('\n')}
+delivery: dual
+protected_image: inspection-six-protected:0.1.0-cu126-20261201
 `,
     labels: s.labels,
     declaration: declaration(s),

@@ -1,0 +1,21 @@
+{
+  "id": "Admin/random",
+  "name": "random",
+  "org": "Admin",
+  "task": "custom",
+  "framework": "NumPy",
+  "business": "other",
+  "summary": "全任务通用随机基线算法：无论输入任何内容，按目标任务类型独立随机生成对应格式的输出，可参与任意任务类型的评测基准作为下界对照。",
+  "tags": [
+    "基线算法"
+  ],
+  "labels": [
+    "猫",
+    "狗"
+  ],
+  "order": 10,
+  "defaultVersion": "v1.0.0",
+  "likes": 0,
+  "evalCount": 0,
+  "updatedAt": "2026-11-20T15:10:00+08:00"
+}

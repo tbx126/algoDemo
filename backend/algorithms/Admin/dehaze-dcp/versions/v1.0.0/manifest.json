@@ -1,0 +1,46 @@
+{
+  "id": "Admin/dehaze-dcp",
+  "version": "v1.0.0",
+  "entrypoint": "predictor.py",
+  "deliveryType": "python",
+  "config": {
+    "algo_id": "Admin/dehaze-dcp",
+    "name": "dehaze-dcp",
+    "display_name": "暗通道先验去雾（DCP）",
+    "arch": "dcp",
+    "framework": "NumPy",
+    "version": "v1.0.0",
+    "title": "DCP（暗通道先验 + 导向滤波）",
+    "weight_file": null,
+    "gpu_mem": 0.0,
+    "tags": [
+      "真实部署",
+      "基线算法",
+      "边缘端"
+    ],
+    "summary": "经典物理先验去雾算法（He et al., CVPR 2009）：基于暗通道先验估计透射率并用快速导向滤波细化，纯 CPU 零显存、无需训练。",
+    "paper": "He et al., Single Image Haze Removal Using Dark Channel Prior, CVPR 2009",
+    "changelog": "初始版本：暗通道窗口 15×15 + 积分图快速导向滤波（r=24, eps=1e-3, omega=0.95, t0=0.1），纯 CPU 推理",
+    "created_at": "2026-11-18T11:00:00+08:00",
+    "epochs": 0,
+    "lr": 0.001
+  },
+  "weight": null,
+  "record": {
+    "version": "v1.0.0",
+    "status": "ready",
+    "createdAt": "2026-11-18T11:00:00+08:00",
+    "createdBy": "admin",
+    "changelog": "初始版本：暗通道窗口 15×15 + 积分图快速导向滤波（r=24, eps=1e-3, omega=0.95, t0=0.1），纯 CPU 推理",
+    "imageDigest": "sha256:2356fd78c4eccd2cc21188a2fbc9bbdf84dd9f1addf0da5109394f07b40509cc",
+    "weightsHash": "sha256:097d725b9e069175989030937b75687da3710247139f38afadcf3176642a689c",
+    "weightsSize": 0,
+    "baseImage": "python/3.11-numpy-pillow",
+    "gpuMem": 0.0,
+    "buildLog": [
+      "[build] 管理员提交 Admin/dehaze-dcp v1.0.0（DCP（暗通道先验 + 导向滤波），无学习参数）",
+      "[build] 暗通道窗口 patch=15，导向滤波半径 r=24，eps=1e-3，omega=0.95，t0=0.1",
+      "[build] 冒烟测试 …… OK，版本已就绪"
+    ]
+  }
+}

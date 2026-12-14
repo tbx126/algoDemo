@@ -1,0 +1,8 @@
+name: dehaze-ffanet
+version: v1.0.0
+task: image-dehazing
+business: other
+framework: PyTorch
+entry: predictor.py:predict
+versions:
+  v1.0.0: weights/v3.0.0_ffanet.pt

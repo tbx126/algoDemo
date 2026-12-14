@@ -1,0 +1,26 @@
+{
+  "id": "Admin/dehaze-aodnet",
+  "name": "dehaze-aodnet",
+  "org": "Admin",
+  "task": "image-dehazing",
+  "framework": "PyTorch",
+  "business": "other",
+  "summary": "经典轻量物理 CNN 去雾算法（Li et al., ICCV 2017）：将透射率与大气光合并为单变量 K(x) 端到端反演，仅 1.8K 参数、单图毫秒级极速推理。",
+  "displayName": "轻量物理网络去雾（AOD-Net）",
+  "tags": [
+    "真实部署",
+    "实时推理",
+    "边缘端"
+  ],
+  "labels": [
+    "轻雾",
+    "中雾",
+    "浓雾"
+  ],
+  "order": 2,
+  "defaultVersion": "v1.0.0",
+  "selfDeveloped": false,
+  "likes": 7,
+  "evalCount": 0,
+  "updatedAt": "2026-11-19T10:00:00+08:00"
+}

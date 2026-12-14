@@ -1,0 +1,22 @@
+{
+  "id": "Admin/random",
+  "version": "v1.0.0",
+  "entrypoint": "predictor.py",
+  "deliveryType": "python",
+  "record": {
+    "version": "v1.0.0",
+    "status": "ready",
+    "createdAt": "2026-11-20T15:10:00+08:00",
+    "createdBy": "admin",
+    "changelog": "初始版本：忽略所有输入，输出完全随机（CPU 零显存）",
+    "imageDigest": "sha256:random0000000000000000000000000000000000000000000000000000000001",
+    "weightsHash": "sha256:none000000000000000000000000000000000000000000000000000000000000",
+    "weightsSize": 0,
+    "baseImage": "python:3.12-slim",
+    "gpuMem": 0,
+    "buildLog": [
+      "[build] 管理员提交 Admin/random v1.0.0（无权重，纯 CPU 随机基线）",
+      "[build] 冒烟测试 …… OK，版本已就绪"
+    ]
+  }
+}

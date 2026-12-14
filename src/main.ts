@@ -5,6 +5,6 @@ import { prefetchRealBootstrap } from './api'
 import './style.css'
 
 // 与路由懒加载并行预取后端基础数据，缩短首屏呈现时间
-prefetchRealBootstrap()
+if (!/^#\/(evals|benchmarks)(?:[/?]|$)/.test(location.hash)) prefetchRealBootstrap()
 
 createApp(App).use(router).mount('#app')
