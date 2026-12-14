@@ -1,0 +1,26 @@
+{
+  "id": "Admin/dehaze-dcp",
+  "name": "dehaze-dcp",
+  "org": "Admin",
+  "task": "image-dehazing",
+  "framework": "NumPy",
+  "business": "other",
+  "summary": "经典物理先验去雾算法（He et al., CVPR 2009）：基于暗通道先验估计透射率并用快速导向滤波细化，纯 CPU 零显存、无需训练。",
+  "displayName": "暗通道先验去雾（DCP）",
+  "tags": [
+    "真实部署",
+    "基线算法",
+    "边缘端"
+  ],
+  "labels": [
+    "轻雾",
+    "中雾",
+    "浓雾"
+  ],
+  "order": 1,
+  "defaultVersion": "v1.0.0",
+  "selfDeveloped": true,
+  "likes": 7,
+  "evalCount": 0,
+  "updatedAt": "2026-11-18T11:00:00+08:00"
+}

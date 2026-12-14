@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuSeparator, DropdownMenuTrigger } from 'reka-ui'
-import { Box, ChevronDown, Database, FlaskConical, LogOut, MapPin, Menu, Moon, Plus, ShieldCheck, Sun, Trophy, Workflow, X, Check } from 'lucide-vue-next'
+import { Box, ChevronDown, Database, FlaskConical, LogOut, MapPin, Menu, Moon, Plus, ShieldCheck, Sun, Workflow, X, Check } from 'lucide-vue-next'
 import { useSession } from '@/stores/session'
 import { REGIONS, ROLES } from '@/utils/meta'
 import type { RegionName, Role } from '@/types'
@@ -17,11 +17,10 @@ const mobileOpen = ref(false)
 const nav = [
   { to: '/algorithms', label: '算法', icon: Box },
   { to: '/datasets', label: '数据集', icon: Database },
-  { to: '/benchmarks', label: '评测基准', icon: Trophy },
-  { to: '/evals', label: '评测任务', icon: FlaskConical },
+  { to: '/evals', label: '评测中心', icon: FlaskConical, match: ['/evals', '/benchmarks'] },
   { to: '/studio', label: '编排实验', icon: Workflow, beta: true },
 ]
-const isActive = (to: string) => route.path.startsWith(to)
+const isActive = (n: { to: string; match?: string[] }) => (n.match ?? [n.to]).some((p) => route.path.startsWith(p))
 const roleList = Object.entries(ROLES) as [Role, (typeof ROLES)[Role]][]
 
 const createItems = computed(() =>
@@ -62,9 +61,9 @@ function switchRegion(rg: RegionName) {
           :key="n.to"
           :to="n.to"
           class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm whitespace-nowrap transition-colors"
-          :class="isActive(n.to) ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'"
+          :class="isActive(n) ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'"
         >
-          <component :is="n.icon" class="size-4" :class="isActive(n.to) ? 'text-brand-600 dark:text-brand-500' : 'text-gray-400'" />
+          <component :is="n.icon" class="size-4" :class="isActive(n) ? 'text-brand-600 dark:text-brand-500' : 'text-gray-400'" />
           {{ n.label }}
           <span v-if="'beta' in n && n.beta" class="rounded bg-amber-100 px-1 py-0.2 text-[10px] font-medium text-amber-700 dark:bg-amber-900/50 dark:text-amber-300">Beta</span>
         </RouterLink>
@@ -72,7 +71,7 @@ function switchRegion(rg: RegionName) {
           v-if="can.admin"
           to="/admin"
           class="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm"
-          :class="isActive('/admin') ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'"
+          :class="route.path.startsWith('/admin') ? 'font-medium text-gray-900 dark:text-white' : 'text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white'"
         >
           <ShieldCheck class="size-4 text-gray-400" /> 管理
         </RouterLink>

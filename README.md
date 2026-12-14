@@ -1,17 +1,75 @@
 # AlgoHub · 算法评测平台（前端原型）
 
-用于统一收集、管理、测试、评估算法与数据集的平台前端原型。交互模式参考 Hugging Face（卡片列表 + 左侧筛选、详情页 Tab、右侧推理组件、README 卡片），所有数据均为本地 mock，不依赖后端。
+平台支持算法与数据集管理、在线推理、Studio 编排及评测展示。评测中心全部在浏览器内模拟。算法上传、在线推理和 Studio 等独立功能仍可使用 FastAPI 后端。
 
-## 当前数据
+## 评测中心演示
 
-演示数据已删除。平台内的数据来自《六项巡检算法入库材料》（浙江锋云深蓝科技有限公司，2026-11-18）：
+已有前端依赖时执行 `npm run dev`，打开 [评测中心](http://127.0.0.1:5173/#/evals)。无需启动 Python 服务或准备模型、测试集。
+
+- 5 个示例基准和 21 条初始任务由 `src/mock/benchmarks.ts`、`src/mock/evals.ts` 提供。进度、耗时、分数和图表均为模拟数据。
+- 创建基准、发起任务、取消、重跑和排名更新只修改浏览器内的数据。刷新会中断未完成的模拟任务。旧服务端成绩不会导入。
+- 执行 `node tests/evaluation-demo.mjs` 验证断网时的完整数据流程。
+
+## 后端算法目录
+
+内置算法以组织、算法名和版本号定位。以功率直接预测为例，修改特征或训练逻辑只涉及当前版本的目录。
+
+```text
+backend/
+  algorithms/
+    Admin/power-lgbm-direct/
+      algorithm.json                    # 算法标识、任务、默认版本
+      versions/v1.0.0/
+        manifest.json                   # 入口、权重文件名、版本说明
+        predictor.py                    # 预测与训练入口
+        training.py                     # 此版本私有的辅助函数
+        weights/                        # 本地模型文件
+        metadata/training.json          # 本地训练记录
+    uploads/<组织>/<算法>/versions/<版本>/  # 上传包按 SHA-256 分目录
+  server.py                             # 启动和路由注册
+  api/                                  # HTTP 接口与请求参数
+  services/                             # 资产管理、模板、工作室流程
+  app/                                  # 注册、状态、设备选择和工作进程
+  standards/                            # 时序数据规范与通用文件读写
+  scripts/                              # 迁移与训练调度
+  data/                                 # 共享数据集
+```
+
+猫狗分类和可训练的去雾模型将训练入口放在版本内的 `train.py`。DCP 和随机基线无需权重。三种 LightGBM 各自维护辅助文件。共用的时序数据格式由 `standards/power_forecast.py` 和 `standards/server_fault.py` 定义。禁止跨版本导入算法实现。
+
+服务按需启动工作进程，每个版本使用独立的工作目录、模块缓存和模型实例。最多保留两个空闲进程。冒烟测试单独启动临时进程。平台和算法共用 `backend/.venv`，进程仍拥有当前系统用户的文件访问权限，只应运行可信代码。修改版本清单、代码或权重后应重启后端。
+
+在项目根目录使用已有的 uv 环境执行以下命令。
+
+```powershell
+# 旧版升级时停服执行。校验后保留旧文件，已有目标不一致时停止
+uv --offline --directory backend run --no-sync python scripts/migrate_assets.py
+
+# 检查单版本训练入口，去掉 --check 会实际训练并写入权重
+uv --offline --directory backend run --no-sync python scripts/train.py Admin/power-lgbm-direct v1.0.0 --check
+
+# 按任务检查所有可训练版本。去掉 --check 会开始训练
+uv --offline --directory backend run --no-sync python scripts/train.py --task image-classification --check
+uv --offline --directory backend run --no-sync python scripts/train.py --task image-dehazing --check
+
+# 回归测试
+uv --offline --directory backend run --no-sync python -m pytest tests -q
+```
+
+原 train_and_eval.py 和 train_dehaze.py 已合并到 scripts/train.py。批量入口还支持 power-forecast 和 server-fault。六个数据准备脚本集中在 scripts/datasets/，仅在需要重新制作数据时运行。它们可能下载原始数据或覆盖已有分片。
+
+数据集、权重、训练记录、上传包都不入 Git。迁移脚本从本机旧版 `backend/models/` 与 `backend/state/` 读取资产。新环境需单独部署这些本地资产，前端评测演示可独立运行。
+
+## 锋云深蓝双盒交付
+
+以下厂商数据来自《六项巡检算法入库材料》（浙江锋云深蓝科技有限公司，2026-11-18）：
 
 - 厂商：锋云深蓝（vendor.id `FengyunShenlan`），厂商账号 张蕾蕾
-- 算法 6 项（均为 v0.1、待审核）：红色LED数显识别 `LEDmeter`、避雷器电流表与放电计数识别 `lightningmetermechnicalcount`、柱状压板状态识别 `terminalblock`、GIS汇控状态灯亮灭识别 `LEDlight`、旋钮档位状态识别 `openandcloseknob`、主变油位识别 `outsideliquid`
-- 数据集、评测基准、评测记录：暂无（材料未提供测试集）
+- 算法 6 项（均为 v0.1、已登记管理员审核通过）：红色LED数显识别 `LEDmeter`、避雷器电流表与放电计数识别 `lightningmetermechnicalcount`、柱状压板状态识别 `terminalblock`、GIS汇控状态灯亮灭识别 `LEDlight`、旋钮档位状态识别 `openandcloseknob`、主变油位识别 `outsideliquid`
+- [双盒对比报告、数据来源与复测步骤](docs/inspection-comparison.md)
 - 账号：管理员 admin、演示账号 demo
 
-材料中未提供的信息（算法分类编码、封面、性能压测、镜像 tar 与权重文件、软著与专利）保持为空。
+源码与权重存放在项目外的本机私有库。算法详情页的双盒评测独立于演示评测中心。
 
 ## 运行
 
@@ -31,7 +89,7 @@ Vue 3 + Vite + TypeScript · Tailwind CSS v4 · Reka UI（无样式交互组件�
 
 ```
 src/
-  api/index.ts      # 服务层：函数签名按将来 FastAPI REST 接口设计，现由 mock 实现
+  api/index.ts      # 服务层：资产同步与本地模拟评测
   mock/             # 组织/用户、数据集、算法、评测基准、评测记录
   types/            # 领域模型
   stores/session.ts # 当前身份（角色切换器）、主题、权限判断
@@ -47,7 +105,7 @@ src/
 | `/` | 首页 / 探索 |
 | `/algorithms`、`/algorithms/:org/:name` | 算法列表、算法详情（卡片 / 文件与版本 / 评测记录 + 在线推理） |
 | `/datasets`、`/datasets/:org/:name` | 数据集列表、详情（卡片 / 训练集 / 测试集 / 版本） |
-| `/benchmarks`、`/benchmarks/:id` | 评测基准列表、排行榜（对比、精度/速度散点、规则） |
+| `/benchmarks`、`/benchmarks/:id` | 评测中心重定向、基准排行榜（对比、精度/速度散点、规则） |
 | `/evals`、`/evals/new`、`/evals/:id` | 评测任务队列、发起评测、任务详情（指标、复现信息、日志、错误样例） |
 | `/algorithms/new`、`/datasets/new`、`/benchmarks/new` | 创建向导 |
 | `/orgs/:id` | 厂商 / 内部命名空间主页 |

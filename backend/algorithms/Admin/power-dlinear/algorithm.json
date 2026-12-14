@@ -1,0 +1,17 @@
+{
+  "id": "Admin/power-dlinear",
+  "name": "power-dlinear",
+  "org": "Admin",
+  "task": "power-forecast",
+  "framework": "PyTorch",
+  "business": "production",
+  "summary": "根据前一天 24h 实测与次日 24h NWP 气象预报，预测风电 / 光伏场站次日逐小时功率。",
+  "displayName": "新能源短期功率时序预测（DLinear-NWP）",
+  "tags": [
+    "新能源场站",
+    "实时推理",
+    "NWP气象"
+  ],
+  "order": 5,
+  "defaultVersion": "v1.0.0"
+}

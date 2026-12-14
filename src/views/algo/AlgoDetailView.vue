@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { BookOpen, CheckCircle2, ClipboardList, Clock, Pencil, ExternalLink, FileCode, FileCog, FileText, FlaskConical, FolderTree, Heart, HardDrive, Lock, MapPin, Plus, ScrollText, Send, Sparkles, Tag, Trash2, Trophy, Weight } from 'lucide-vue-next'
+import { BookOpen, CheckCircle2, ClipboardList, Clock, Pencil, ExternalLink, FileCode, FileCog, FileText, FlaskConical, FolderTree, Heart, HardDrive, Lock, MapPin, Plus, ScrollText, Send, ShieldCheck, Sparkles, Tag, Trash2, Trophy, Weight } from 'lucide-vue-next'
 import { ApiError, deleteAlgorithm, getAlgorithm, getDispatchedRegions, getRegionTrialRequest, isDispatchedToRegion, listBenchmarks, listEvals, listTags, submitTrialRequest, updateAlgorithmTags } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
@@ -23,6 +23,7 @@ import Modal from '@/components/ui/Modal.vue'
 import EditAlgorithmModal from '@/components/admin/EditAlgorithmModal.vue'
 import DispatchModal from '@/components/admin/DispatchModal.vue'
 import TagInput from '@/components/form/TagInput.vue'
+import InspectionCompare from '@/components/algo/InspectionCompare.vue'
 import InferenceWidget from '@/components/algo/InferenceWidget.vue'
 import EvalTable from '@/components/benchmark/EvalTable.vue'
 import DeclarationView from '@/components/algo/DeclarationView.vue'
@@ -35,6 +36,7 @@ const tab = computed(() => (route.query.tab as string) || 'card')
 const setTab = (t: string) => router.replace({ query: t === 'card' ? {} : { tab: t } })
 
 const { data: algo, loading, error } = useAsync(() => getAlgorithm(id.value))
+const inspection = computed(() => algo.value?.org === 'FengyunShenlan' && algo.value.versions.some(v => v.version === 'v0.1' && v.reviewedBy === 'admin' && v.deliveryType === 'dual'))
 const orgName = (oid: string) => orgs.find((o) => o.id === oid)?.displayName ?? oid
 const editOpen = ref(false)
 const dispatchOpen = ref(false)
@@ -208,6 +210,7 @@ const totalSize = computed(() => (algo.value?.files ?? []).reduce((s, f) => s + 
           </div>
           <div class="mt-4 flex gap-1 no-scrollbar overflow-x-auto overflow-y-hidden">
             <button class="tab" :class="{ 'tab-active': tab === 'card' }" @click="setTab('card')"><BookOpen class="size-4" />算法卡片</button>
+            <button v-if="inspection" class="tab" :class="{ 'tab-active': tab === 'compare' }" @click="setTab('compare')"><FlaskConical class="size-4" />双盒评测</button>
             <button class="tab" :class="{ 'tab-active': tab === 'files' }" @click="setTab('files')">
               <FolderTree class="size-4" />文件与版本<span class="chip px-1 py-0 text-[10px]">{{ algo.versions.length }}</span>
             </button>
@@ -268,7 +271,13 @@ const totalSize = computed(() => (algo.value?.files ?? []).reduce((s, f) => s + 
             <MarkdownView :source="algo.readme" @toc="toc = $event" />
           </div>
           <aside class="order-first w-full shrink-0 space-y-5 lg:order-none lg:w-[400px]">
-            <InferenceWidget
+            <section v-if="inspection" class="card space-y-3 p-5">
+              <div class="flex items-center gap-2 text-sm font-semibold"><ShieldCheck class="size-5 text-emerald-600" />管理员审核通过 <span class="chip">双版本</span></div>
+              <p class="text-xs leading-5 text-gray-500">已核对业主源码与第三方保护镜像。使用同一输入对比读数、命中率和请求延迟。</p>
+              <button class="btn-brand w-full" @click="setTab('compare')">查看实测与复测</button>
+            </section>
+            <div v-else-if="algo.versions[0]?.deliveryType" class="card p-4 text-sm">私有材料已存档，运行服务待部署。</div>
+            <InferenceWidget v-else
               :algo="algo"
               :locked-reason="regionalInferenceLock"
               :pending-trial="regionalReq?.status === 'pending'"
@@ -342,10 +351,12 @@ const totalSize = computed(() => (algo.value?.files ?? []).reduce((s, f) => s + 
         </div>
 
         <!-- 文件与版本 -->
+        <InspectionCompare v-else-if="inspection && tab === 'compare'" :key="algo.id" :name="algo.name" :locked="regionalInferenceLock" />
         <div v-else-if="tab === 'files'" class="space-y-8">
           <section>
             <h2 class="section-title mb-3">版本</h2>
-            <p class="mb-3 text-sm text-gray-500">每个版本不可变。厂商提交需管理员审核后才会构建；构建产物为镜像，权重单独存储并以哈希锁定。</p>
+            <p v-if="algo.versions[0]?.deliveryType" class="mb-3 text-sm text-gray-500">私有材料仅展示交付记录，不提供源码、权重或镜像下载。</p>
+            <p v-else class="mb-3 text-sm text-gray-500">每个版本不可变。厂商提交需管理员审核后才会构建；构建产物为镜像，权重单独存储并以哈希锁定。</p>
             <div class="card overflow-x-auto">
               <table class="table-base">
                 <thead>
@@ -362,7 +373,7 @@ const totalSize = computed(() => (algo.value?.files ?? []).reduce((s, f) => s + 
                 </thead>
                 <tbody>
                   <tr v-for="v in algo.versions" :key="v.version">
-                    <td class="mono font-medium">{{ v.version }}</td>
+                    <td class="mono font-medium">{{ v.version }} <span v-if="v.deliveryType" class="chip">{{ {dual:'双交付',white:'白盒',black:'黑盒'}[v.deliveryType] }}</span></td>
                     <td><StatusBadge :status="v.status" /></td>
                     <td class="max-w-56 truncate text-gray-600 dark:text-gray-400" :title="v.changelog">{{ v.changelog }}</td>
                     <td><HashText v-if="v.imageDigest" :value="v.imageDigest" /><span v-else class="text-gray-400">—</span></td>
@@ -421,6 +432,7 @@ const totalSize = computed(() => (algo.value?.files ?? []).reduce((s, f) => s + 
             <span>提交于 {{ fmtDate(logOf.createdAt) }}</span>
           </div>
           <pre class="scroll-thin max-h-80 overflow-auto rounded-lg bg-gray-900 p-3 text-xs leading-relaxed text-gray-100"><span v-for="(l, i) in logOf.buildLog" :key="i" class="block" :class="l.startsWith('[error]') ? 'text-rose-400' : l.startsWith('[review]') ? 'text-amber-300' : ''">{{ l }}</span></pre>
+          <p v-if="logOf.reviewedBy" class="text-sm">审核人 {{ logOf.reviewedBy }} · {{ logOf.reviewedAt?.slice(0,10) }}</p>
           <p v-if="logOf.reviewNote" class="text-sm">审核备注：{{ logOf.reviewNote }}</p>
         </div>
       </Modal>

@@ -1,0 +1,8 @@
+name: dehaze-deanet
+version: v1.0.0
+task: image-dehazing
+business: other
+framework: PyTorch
+entry: predictor.py:predict
+versions:
+  v1.0.0: weights/v4.0.0_deanet.pt

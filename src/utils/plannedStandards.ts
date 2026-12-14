@@ -1,7 +1,4 @@
 /**
- * 尚未接入真实评测后端的任务类型的「规划标准」（前端说明，未实现评测器）。
- * 结构与后端 GET /real-api/standards/{task} 返回的 EvalStandard 一致，评测规则页直接复用同一套展示；
- * 页面上必须标注「规划标准 · 未接入真实评测器」：未上传自定义评测器脚本的基准，评测结果为前端模拟。
  * 数据集列与 src/utils/labels.ts 的 labelSpec 保持一致。
  */
 import type { EvalStandard, StandardMetric, TaskType } from '@/types'
@@ -31,7 +28,7 @@ const PLATFORM: StandardMetric[] = [
 ]
 
 const DIR_NOTE = '目前数据集上传对非时序任务统一使用 images/ 目录存放样本文件（此处为信号 CSV 或算例文件），与图像任务相同'
-const NOTE = '规划标准：该任务类型的内置评测器尚未接入真实后端（评测器列表中同类内置评测器为前端模拟）。基准若上传了自定义评测器脚本（evaluator.py），由后端真实执行该脚本；否则评测结果为前端模拟。以下为规划中的接口与指标口径'
+const NOTE = '规划标准仅用于说明接口与指标口径，所有评测结果均为浏览器模拟数据。'
 
 const perSample = (entry: string, outputs: EvalStandard['interface']['outputs']): EvalStandard['interface'] => ({
   style: 'per_sample',

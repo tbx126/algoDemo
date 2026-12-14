@@ -38,19 +38,3 @@ export interface SfCase {
   /** 逐分钟 10 分钟预警概率 warn_prob（算法提供时） */
   warn?: number[] | null
 }
-
-/** 统一评测器输出的折线图数据 */
-export interface ServerFaultViz {
-  states: string[]
-  channels: SfChannel[]
-  capabilities?: { state: boolean; warn: boolean }
-  /** 算法实际保存的训练轮次（验证集最佳） */
-  bestEpoch?: number | null
-  history: { epoch: number; train_loss: number; val_loss: number; val_f1: number }[]
-  /** 参照基线（不训练、只看当前分钟），metrics 与算法同口径：fault_f1 / event_recall / false_alarm_rate / detect_delay_min */
-  baselines?: { key: string; name: string; metrics: Record<string, number> }[]
-  thresholdCurve: { threshold: number; precision: number; recall: number; f1: number; fpr: number }[]
-  delayCdf: { minute: number; detected: number }[]
-  onsetAligned: { offset: number; anomaly: number; warn: number | null; gtFault: number; n: number }[]
-  cases: SfCase[]
-}

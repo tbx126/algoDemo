@@ -3,18 +3,19 @@ import { PLANNED_STANDARDS } from '@/utils/plannedStandards'
 import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowDown, ArrowUp, Cpu, Database, FlaskConical, Lock, Pencil, Save, Scale, Trophy, X, Table2, ChartScatter } from 'lucide-vue-next'
-import { ApiError, getBenchmark, getEvaluator, getLeaderboard, getStandard, listEvals, updateEvaluator } from '@/api'
+import { ApiError, getBenchmark, getEvaluator, getStandard, useEvaluationData, updateEvaluator } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
 import { fmtDate, fmtMetric, timeAgo } from '@/utils/format'
 import { algoFullLabel, algoName, orgLabel } from '@/utils/display'
-import { isSeriesTask, latencyLabel, sampleNoun } from '@/utils/meta'
+import { latencyLabel, sampleNoun } from '@/utils/meta'
 import type { EvaluatorParamDef, StandardMetric } from '@/types'
 import StateView from '@/components/ui/StateView.vue'
 import EditBenchmarkModal from '@/components/admin/EditBenchmarkModal.vue'
 import TaskBadge from '@/components/ui/TaskBadge.vue'
 import OrgAvatar from '@/components/ui/OrgAvatar.vue'
 import EvalTable from '@/components/benchmark/EvalTable.vue'
+import QuickEvalModal from '@/components/eval/QuickEvalModal.vue'
 import TradeoffScatter from '@/components/benchmark/TradeoffScatter.vue'
 import CompareBars from '@/components/benchmark/CompareBars.vue'
 import { toast } from '@/stores/toast'
@@ -24,12 +25,18 @@ const { can } = useSession()
 const id = computed(() => route.params.id as string)
 const { data: b, loading, error } = useAsync(() => getBenchmark(id.value))
 const editOpen = ref(false)
-const { data: rows } = useAsync(() => getLeaderboard(id.value))
-const { data: runs } = useAsync(() => listEvals({ benchmarkId: id.value }))
+const quickEvalOpen = ref(false)
+const { boards, runs: allRuns } = useEvaluationData()
+const rows = computed(() => boards.value.get(id.value) ?? [])
+const runs = computed(() => allRuns.value.filter((run) => run.benchmarkId === id.value))
+
+function onQuickSubmitted() {
+  tab.value = 'runs'
+}
 const { data: ev } = useAsync(async () => (b.value ? getEvaluator(b.value.evaluator).catch(() => null) : null), [b])
 const { data: std, loading: stdLoading, error: stdError, reload: reloadStd } = useAsync(async () => (b.value ? getStandard(b.value.task) : null), [b])
 
-/** 后端没有该任务的标准（404）时，退回前端规划说明（未接入真实评测器，页面上明确标注） */
+/** 展示本地规划标准 */
 const plannedStd = computed(() => (b.value && !std.value && !stdLoading.value && !stdError.value ? (PLANNED_STANDARDS[b.value.task] ?? null) : null))
 const shownStd = computed(() => std.value ?? plannedStd.value)
 
@@ -158,7 +165,7 @@ const scatterPts = computed(() =>
 </script>
 
 <template>
-  <StateView :loading="loading" :error="error" back-to="/benchmarks" back-label="返回评测基准列表">
+  <StateView :loading="loading" :error="error" back-to="/evals" back-label="返回评测中心">
     <template v-if="b">
       <div class="border-b border-gray-100 bg-gradient-to-t from-amber-50/50 to-white pt-8 dark:border-gray-800 dark:from-amber-900/10 dark:to-gray-950">
         <div class="container-page">
@@ -168,7 +175,7 @@ const scatterPts = computed(() =>
                 <Trophy class="size-4 shrink-0 text-amber-500" />
                 <span class="min-w-0 truncate">评测基准 · <span class="mono">{{ b.name }}</span></span>
               </p>
-              <h1 class="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">{{ b.displayName }}</h1>
+              <h1 class="mt-1 text-2xl font-semibold text-gray-900 dark:text-white">{{ b.displayName }} <span class="chip">模拟展示</span></h1>
               <p class="mt-1 max-w-3xl text-sm text-gray-600 dark:text-gray-400">{{ b.description }}</p>
 
               <!-- 基准说明：用什么数据、按什么标准、以什么排名；完整规则在「评测规则」 -->
@@ -218,7 +225,7 @@ const scatterPts = computed(() =>
             </div>
             <div class="flex flex-wrap gap-2 sm:shrink-0">
               <button v-if="can.admin" class="btn-default" @click="editOpen = true"><Pencil class="size-4" />编辑</button>
-              <RouterLink v-if="can.runEval" :to="`/evals/new?bench=${b.id}`" class="btn-primary"><FlaskConical class="size-4" />提交评测</RouterLink>
+              <button v-if="can.runEval" type="button" class="btn-primary" @click="quickEvalOpen = true"><FlaskConical class="size-4" />发起评测</button>
             </div>
           </div>
           <div class="mt-5 flex gap-1 no-scrollbar overflow-x-auto overflow-y-hidden">
@@ -326,7 +333,7 @@ const scatterPts = computed(() =>
         <!-- 精度/速度 -->
         <div v-else-if="tab === 'chart'" class="card p-5">
           <h2 class="section-title">{{ primary!.label }} 与{{ latencyLabel(b.task) }}</h2>
-          <p class="mt-1 mb-4 text-sm text-gray-500">横轴为平均每个{{ sampleNoun(b.task) }}的推理耗时；虚线为帕累托前沿（同等耗时下精度最高）。点击点可加入/移出对比。评测硬件：{{ hardwareText }}。</p>
+          <p class="mt-1 mb-4 text-sm text-gray-500">横轴为平均每个{{ sampleNoun(b.task) }}的推理耗时；虚线为帕累托前沿（同等耗时下精度最高）。点击点可加入/移出对比。模拟硬件：{{ hardwareText }}。</p>
           <TradeoffScatter v-if="scatterPts.length" :points="scatterPts" :x-label="`${latencyLabel(b.task)} ms`" :y-label="primary!.label" :y-unit="primary!.unit" @toggle="toggle" />
           <p v-else class="text-sm text-gray-500">暂无数据</p>
         </div>
@@ -345,7 +352,7 @@ const scatterPts = computed(() =>
               <template v-if="shownStd">
                 <span class="font-medium text-gray-800 dark:text-gray-200">{{ shownStd.title }}</span>
                 <span class="chip mono">v{{ shownStd.version.replace(/^v/, '') }}</span>
-                <span v-if="plannedStd" class="chip border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">规划标准 · 未接入真实评测器</span>
+                <span v-if="plannedStd" class="chip border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-900/30 dark:text-amber-300">规划标准</span>
               </template>
             </div>
 
@@ -426,7 +433,7 @@ const scatterPts = computed(() =>
               {{ stdError.message }}，暂时无法显示评测标准。
               <button type="button" class="btn-default px-2 py-0.5 text-xs" @click="reloadStd">重试</button>
             </p>
-            <p v-else class="text-gray-500 dark:text-gray-400">该任务类型尚未定义评测标准；基准未上传自定义评测器脚本时，评测结果为前端模拟。</p>
+            <p v-else class="text-gray-500 dark:text-gray-400">该任务类型尚未定义评测标准，结果为模拟数据。</p>
           </div>
 
           <div class="grid gap-6 lg:grid-cols-2">
@@ -459,20 +466,13 @@ const scatterPts = computed(() =>
               </div>
             </div>
             <div class="card min-w-0 space-y-3 p-5 text-sm">
-              <h2 class="section-title">评测流程</h2>
-              <ol v-if="isSeriesTask(b.task)" class="list-inside list-decimal space-y-1.5 text-gray-600 dark:text-gray-400">
-                <li>评测器读取 <code class="mono">{{ b.datasetId }}@{{ b.datasetVersion }}</code> 测试集 <code class="mono">series/</code> 下的全部时序窗口（labels.csv 真值留在评测器内）。</li>
-                <li>按标准接口调用算法 <code class="mono">predict_batch(输入窗口, 场站 / 机器规格)</code>，算法只拿到输入，拿不到真值。</li>
-                <li>评测器 <code class="mono">{{ b.evaluator }}@{{ b.evaluatorVersion }}</code> 校验输出形状后计算指标<template v-if="b.task === 'server-fault'">，并做因果性检查（改动未来数据不得影响过去的输出），同时给出全判正常与静态阈值告警两个参照基线</template><template v-else>，并给出持续法与 NWP 名义曲线两个参照基线</template>。</li>
-                <li>记录代码与权重摘要、参数、硬件与实测耗时，保证可复现。</li>
+              <h2 class="section-title">模拟评测流程</h2>
+              <ol class="list-inside list-decimal space-y-1.5 text-gray-600 dark:text-gray-400">
+                <li>选择算法版本，使用当前基准的指标配置。</li>
+                <li>浏览器模拟排队和运行进度，生成示例指标与图表。</li>
+                <li>同一算法版本的最新模拟成绩进入本地排行榜。</li>
               </ol>
-              <ol v-else class="list-inside list-decimal space-y-1.5 text-gray-600 dark:text-gray-400">
-                <li>算法容器以 <code class="mono">batch</code> 模式启动，<b>断网</b>，按声明限制 CPU / 内存 / 显存。</li>
-                <li>只读挂载 <code class="mono">{{ b.datasetId }}@{{ b.datasetVersion }}</code> 测试集的 <code class="mono">images/</code>（不挂载 labels.csv）。</li>
-                <li>容器输出 <code class="mono">predictions.json</code> 后退出。</li>
-                <li>平台侧评测器 <code class="mono">{{ b.evaluator }}@{{ b.evaluatorVersion }}</code> 读取 GT 计算指标。</li>
-                <li>记录镜像 digest、权重哈希、参数与硬件信息，保证可复现。</li>
-              </ol>
+              <p class="text-xs text-gray-500">不读取测试集、不执行算法或评测脚本。示例成绩仅供展示。</p>
               <p class="text-xs text-gray-500">创建于 {{ fmtDate(b.createdAt) }} · 组织 {{ orgLabel(b.org) }}</p>
             </div>
           </div>
@@ -525,6 +525,7 @@ const scatterPts = computed(() =>
         </div>
       </div>
       <EditBenchmarkModal v-model:open="editOpen" :b="b" @saved="b = $event" />
+      <QuickEvalModal v-model:open="quickEvalOpen" :initial-bench-id="b.id" @submitted="onQuickSubmitted" />
     </template>
   </StateView>
 </template>

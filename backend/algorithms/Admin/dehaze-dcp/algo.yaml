@@ -1,0 +1,8 @@
+name: dehaze-dcp
+version: v1.0.0
+task: image-dehazing
+business: other
+framework: NumPy
+entry: predictor.py:predict
+versions:
+  v1.0.0: none (CPU physical prior)

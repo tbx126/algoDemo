@@ -1,0 +1,13 @@
+name: cat-dog-classifier
+version: 3.0.0
+task: image-classification
+business: other
+framework: PyTorch
+entry: predictor.py:predict
+classes:
+  - 猫
+  - 狗
+versions:
+  v1.0.0: weights/v1.0.0_resnet18.pt
+  v2.0.0: weights/v2.0.0_resnet50.pt
+  v3.0.0: weights/v3.0.0_convnext_tiny.pt

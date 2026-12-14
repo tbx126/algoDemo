@@ -55,6 +55,15 @@ const sf = reactive({
   changelog: '标准化算法包首次发布',
   pkg: null as FileV,
 })
+const delivery = ref<'standard' | 'white' | 'black' | 'dual'>('standard')
+const whiteFile = ref<FileV>(null)
+const blackFile = ref<FileV>(null)
+const deliveryOptions = [
+  { id: 'standard', title: '标准执行包', hint: '自动冒烟测试' },
+  { id: 'white', title: '白盒源码', hint: '私有 ZIP' },
+  { id: 'black', title: '黑盒镜像', hint: 'Docker TAR' },
+  { id: 'dual', title: '黑白盒双交付', hint: '同一版本分别存档' },
+] as const
 const smokeLoading = ref(false)
 const smokeResult = ref<AlgoValidationResult | null>(null)
 const stdSubmitting = ref(false)
@@ -80,12 +89,13 @@ const stdReady = computed(
     sf.displayName.trim().length >= 2 &&
     /^v?\d+\.\d+\.\d+$/.test(sf.version) &&
     sf.summary.trim().length >= 4 &&
-    !!sf.pkg?.file &&
-    !!smokeResult.value?.ok,
+    (delivery.value === 'standard'
+      ? !!sf.pkg?.file && !!smokeResult.value?.ok
+      : (delivery.value === 'black' || !!whiteFile.value?.file) && (delivery.value === 'white' || !!blackFile.value?.file)),
 )
 
 async function submitStandard() {
-  if (!stdReady.value || !sf.pkg?.file) return
+  if (!stdReady.value || stdSubmitting.value) return
   stdSubmitting.value = true
   try {
     const a = await uploadRealAlgorithm(
@@ -99,12 +109,17 @@ async function submitStandard() {
         version: sf.version.startsWith('v') ? sf.version : `v${sf.version}`,
         tags: sf.tags,
         summary: sf.summary.trim(),
-        changelog: sf.changelog.trim() || '标准化算法包发布',
+        changelog: delivery.value !== 'standard' ? '私有材料交付' : sf.changelog.trim() || '标准化算法包发布',
         gpuMem: sf.gpuMem,
       },
-      sf.pkg.file,
+      sf.pkg?.file,
+      delivery.value === 'standard' ? undefined : {
+        deliveryType: delivery.value,
+        white: delivery.value === 'black' ? undefined : whiteFile.value?.file,
+        black: delivery.value === 'white' ? undefined : blackFile.value?.file,
+      },
     )
-    toast(can.value.needsReview ? '已上传并通过冒烟测试，等待管理员审核' : '算法已真实发布，可立即在线推理与发起评测')
+    toast(delivery.value !== 'standard' ? '交付材料已存档，尚未绑定运行环境' : can.value.needsReview ? '已上传并通过冒烟测试，等待管理员审核' : '算法已真实发布，可立即在线推理与发起评测')
     router.push(`/algorithms/${a.id}`)
   } catch (e) {
     toast(e instanceof ApiError ? e.message : '发布失败', 'error')
@@ -126,7 +141,7 @@ async function fillStandardExample() {
   sf.version = 'v1.0.0'
   sf.framework = 'PyTorch'
   sf.gpuMem = 0.5
-  sf.summary = `通过平台标准化流程上传的「${TASKS[sf.task].label}」可执行算法，已内置标准 predictor.py 入口，可直接在线推理与真实评测。`
+  sf.summary = `通过平台标准化流程上传的「${TASKS[sf.task].label}」可执行算法，已内置标准 predictor.py 入口，可直接在线推理。`
   sf.changelog = '一键填充标准模板包并自动冒烟测试'
   try {
     const resp = await fetch(`/real-api/templates/algorithm/${sf.task}`)
@@ -474,8 +489,8 @@ function fillExample() {
         >
           <ShieldCheck class="mt-0.5 size-4 shrink-0 text-brand-600" />
           <span>
-            <span class="block text-sm font-semibold text-gray-900 dark:text-white">标准化算法包接入（推荐）</span>
-            <span class="mt-0.5 block text-xs text-gray-500">上传含 <code class="mono">predictor.py</code> 的 .zip / .py，自动执行真实冒烟测试，发布后即可在线推理与真实评测</span>
+            <span class="block text-sm font-semibold text-gray-900 dark:text-white">上传算法与交付材料</span>
+            <span class="mt-0.5 block text-xs text-gray-500">可选标准执行包、白盒源码、黑盒镜像或黑白盒双交付</span>
           </span>
         </button>
         <button
@@ -494,6 +509,16 @@ function fillExample() {
 
       <!-- 标准化算法包接入表单 -->
       <form v-if="mode === 'standard'" class="card mt-4 space-y-5 p-6" @submit.prevent="submitStandard">
+        <fieldset>
+          <legend class="label">交付方式</legend>
+          <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <label v-for="opt in deliveryOptions" :key="opt.id" class="cursor-pointer rounded-xl border p-3 text-sm"
+              :class="delivery === opt.id ? 'border-brand-500 bg-brand-50 dark:bg-brand-950/40' : 'border-gray-200 dark:border-gray-700'">
+              <input v-model="delivery" class="mr-2 accent-teal-600" type="radio" :value="opt.id" />{{ opt.title }}
+              <span class="mt-1 block pl-5 text-xs text-gray-500">{{ opt.hint }}</span>
+            </label>
+          </div>
+        </fieldset>
         <div class="grid gap-4 sm:grid-cols-3">
           <div>
             <label class="label" for="s-org">所属组织</label>
@@ -540,8 +565,12 @@ function fillExample() {
 
         <TagInput v-model="sf.tags" label="标签" :suggestions="tagSuggestions" />
 
-        <!-- 标准化算法包上传 + 模板下载 + 在线冒烟测试 -->
-        <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
+        <div v-if="delivery !== 'standard'" class="space-y-3">
+          <p class="rounded-lg bg-sky-50 p-3 text-xs leading-5 text-sky-900 dark:bg-sky-950 dark:text-sky-200">仅检查归档结构并登记 SHA-256。文件保存在平台项目外的私有目录，不自动运行。管理员审核与实际部署分别进行。</p>
+          <FakeUpload v-if="delivery !== 'black'" v-model="whiteFile" accept=".zip" label="白盒 · 选择源码 ZIP" hint="包含 Python 源文件，按组织、算法和版本隔离" />
+          <FakeUpload v-if="delivery !== 'white'" v-model="blackFile" accept=".tar" label="黑盒 · 选择离线镜像 TAR" hint="使用 docker save 导出的未压缩归档" />
+        </div>
+        <div v-else class="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
           <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div>
               <p class="text-sm font-semibold text-gray-900 dark:text-white">标准算法包（.zip 或单文件 predictor.py）<span class="ml-0.5 text-rose-500">*</span></p>
@@ -585,7 +614,7 @@ function fillExample() {
         <div class="flex justify-end gap-2 border-t border-gray-100 pt-4 dark:border-gray-800">
           <button type="button" class="btn-default" @click="router.back()">取消</button>
           <button type="submit" class="btn-brand" :disabled="!stdReady || stdSubmitting">
-            {{ stdSubmitting ? '发布中…' : can.needsReview ? '提交审核' : '发布并立即上线' }}
+            {{ stdSubmitting ? '正在上传…' : can.needsReview ? '提交审核' : delivery === 'standard' ? '发布并立即上线' : '登记交付材料' }}
           </button>
         </div>
       </form>

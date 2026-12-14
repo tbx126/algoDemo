@@ -1,0 +1,28 @@
+{
+  "id": "Admin/dehaze-deanet",
+  "version": "v1.0.0",
+  "entrypoint": "predictor.py",
+  "deliveryType": "python",
+  "config": {
+    "algo_id": "Admin/dehaze-deanet",
+    "name": "dehaze-deanet",
+    "display_name": "细节增强注意力去雾（DEA-Net）",
+    "arch": "deanet",
+    "framework": "PyTorch",
+    "version": "v1.0.0",
+    "title": "DEA-Net（细节增强注意力 U-Net）",
+    "weight_file": "v4.0.0_deanet.pt",
+    "gpu_mem": 3.0,
+    "tags": [
+      "真实部署",
+      "高精度"
+    ],
+    "summary": "现代强基线去雾算法（Chen et al., IEEE TIP 2024）：结合高频细节增强块（DEBlock）、内容引导注意力（CGA）与多尺度 U-Net，兼具高 PSNR 与清晰纹理恢复。",
+    "paper": "Chen et al., DEA-Net: Single Image Dehazing Based on Detail-Enhanced Convolution and Content-Guided Attention, IEEE TIP 2024",
+    "changelog": "初始版本：多尺度编码-解码器 + 细节增强块 + 内容引导注意力融合（905K 参数），在 800 对训练集上 L1 + SSIM 联合训练 16 轮",
+    "created_at": "2026-11-20T10:00:00+08:00",
+    "epochs": 16,
+    "lr": 0.001
+  },
+  "weight": "v4.0.0_deanet.pt"
+}

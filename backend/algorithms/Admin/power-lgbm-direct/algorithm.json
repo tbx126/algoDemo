@@ -1,0 +1,18 @@
+{
+  "id": "Admin/power-lgbm-direct",
+  "name": "power-lgbm-direct",
+  "org": "Admin",
+  "task": "power-forecast",
+  "framework": "LightGBM",
+  "business": "production",
+  "summary": "基于中电建 LightGBM 方案改造的风/光双模型分时直推算法：周期时间编码 + NWP 气象上下文 + 历史功率滞后特征。",
+  "displayName": "新能源功率预测（LightGBM 分时直推）",
+  "tags": [
+    "LightGBM",
+    "新能源场站",
+    "NWP气象",
+    "实时推理"
+  ],
+  "order": 7,
+  "defaultVersion": "v1.0.0"
+}

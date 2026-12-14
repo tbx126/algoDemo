@@ -1,0 +1,16 @@
+{
+  "id": "Admin/server-fault-tcn",
+  "name": "server-fault-tcn",
+  "org": "Admin",
+  "task": "server-fault",
+  "framework": "PyTorch",
+  "business": "other",
+  "summary": "根据 CPU、GPU、内存、磁盘、网络等运行遥测，逐分钟判断服务器运行状态（6 类），并给出未来 10 分钟故障预警。",
+  "displayName": "服务器运行故障检测（因果 TCN-GRU）",
+  "tags": [
+    "服务器运维",
+    "实时推理"
+  ],
+  "order": 9,
+  "defaultVersion": "v1.0.0"
+}

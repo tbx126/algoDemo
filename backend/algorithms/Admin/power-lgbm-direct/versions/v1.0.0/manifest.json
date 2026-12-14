@@ -1,0 +1,27 @@
+{
+  "id": "Admin/power-lgbm-direct",
+  "version": "v1.0.0",
+  "entrypoint": "predictor.py",
+  "deliveryType": "python",
+  "weight": "v1.0.0_power_lgbm_direct.lgb.json",
+  "card": {
+    "name": "power-lgbm-direct",
+    "displayName": "新能源功率预测（LightGBM 分时直推）",
+    "framework": "LightGBM",
+    "runtime": "Python 3.12 · LightGBM 4.x · NumPy",
+    "gpuMem": 0.0,
+    "summary": "基于中电建 LightGBM 方案改造的风/光双模型分时直推算法：周期时间编码 + NWP 气象上下文 + 历史功率滞后特征。",
+    "tags": [
+      "LightGBM",
+      "新能源场站",
+      "NWP气象",
+      "实时推理"
+    ],
+    "business": "production",
+    "codeFile": "predictor.py",
+    "likes": 11,
+    "downloads": 28,
+    "changelog": "基于 province_45_power_forecast.py 的 LightGBM 回归与周期时间编码改造，修复目标泄露，适配平台 power-forecast 标准接口并在双数据集训练集上联合训练。",
+    "readme": "# power-lgbm-direct（新能源功率预测 · LightGBM 分时直推）\n\n源自压缩包 `province_45_power_forecast.py` 的 LightGBM 梯度提升树方案，针对平台**新能源短期功率预测标准**（24h 日前逐小时）进行无泄露改造与分时直推封装。\n\n## 特征与模型设计\n\n- **风电 / 光伏双模型**：遵循原脚本 `lgb_wind_model` / `lgb_solar_model` 分离建模思路，分别拟合风电非线性功率曲线与光伏昼夜辐射响应。\n- **周期时间编码**：保留原脚本的 `sin/cos` 周期编码（1 倍频 + 2 倍频小时相位），刻画日内出力节律。\n- **NWP 气象与物理代理**：使用次日目标时刻 `h` 及相邻 `h-1 / h+1` 的 NWP 风速、辐照度、风速三次方 `v³` 与全天 NWP 均值/峰值。\n- **历史滞后与实况背景**：融合前一天同时刻功率（`t-24h`）、发布前最近 3 小时功率、历史日均值/标准差以及前一日温湿压实况。\n\n## 相对原脚本的修复\n\n1. 移除「由历史真实功率反推风速」的训练目标泄露；\n2. 严格按时间切分验证集（尾部 20 天，隔离 2 天），以验证集 RMSE 早停选优；\n3. 光伏夜间（考核时段外且 NWP 辐照度 ≈ 0）出力置零；\n4. 权重通过 `model_to_string()` 统一保存为 UTF-8 JSON，实现秒级加载与纯 CPU 毫秒级批量推理。\n"
+  }
+}

@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ArrowRight, Box, ClipboardCheck, Cpu, Database, FlaskConical, MapPin, Send, Sparkles, Trophy } from 'lucide-vue-next'
-import { getQueueStatus, listAlgorithms, listBenchmarks, listDatasets, listEvals, overview } from '@/api'
+import { listAlgorithms, listDatasets, overview, useEvaluationData } from '@/api'
 import { useAsync } from '@/utils/useAsync'
 import { useSession } from '@/stores/session'
 import { BUSINESS_CATEGORIES, ROLES, TASKS } from '@/utils/meta'
-import { fmtBytes, fmtDate, fmtMetric, fmtNum, timeAgo } from '@/utils/format'
+import { fmtBytes, fmtDate, fmtScore, fmtNum, timeAgo } from '@/utils/format'
 import { algoName } from '@/utils/display'
-import { benchmarks as allBench } from '@/mock/benchmarks'
 import AlgoCard from '@/components/algo/AlgoCard.vue'
 import DatasetCard from '@/components/dataset/DatasetCard.vue'
 import StatusBadge from '@/components/ui/StatusBadge.vue'
@@ -17,13 +16,11 @@ import RegionMapView from '@/views/regions/RegionMapView.vue'
 
 const { state, can } = useSession()
 const { data: ov } = useAsync(() => overview())
-const { data: q } = useAsync(() => getQueueStatus())
+const { queue: q, benchmarks: benches, runs } = useEvaluationData()
 const { data: allAlgos } = useAsync(() => listAlgorithms({ pageSize: 200 }))
 const algos = computed(() => (allAlgos.value ? { ...allAlgos.value, items: allAlgos.value.items.slice(0, 6) } : null))
 const { data: allDss } = useAsync(() => listDatasets({ pageSize: 50 }))
 const dss = computed(() => (allDss.value ? { ...allDss.value, items: allDss.value.items.slice(0, 4) } : null))
-const { data: benches } = useAsync(() => listBenchmarks())
-const { data: runs } = useAsync(() => listEvals())
 
 const successRate = computed(() => {
   const s = ov.value?.evalStatus
@@ -36,13 +33,7 @@ const selfDevelopedPct = computed(() => {
   const sd = ov.value?.algorithms.selfDeveloped ?? 0
   return total ? Math.round((sd / total) * 100) : 0
 })
-const primaryOf = (bid: string) => (benches.value ?? allBench).find((b) => b.id === bid)?.metrics.find((m) => m.primary)
-
-function fmtValWithUnit(v: number | undefined, unit?: string) {
-  const s = fmtMetric(v, unit)
-  if (s === '—' || !unit) return s
-  return unit === '%' ? `${s}%` : `${s} ${unit}`
-}
+const primaryOf = (bid: string) => benches.value.find((b) => b.id === bid)?.metrics.find((m) => m.primary)
 
 const TASK_COLORS: Record<string, [string, string]> = {
   'image-classification': ['#3b82f6', '#6366f1'],
@@ -195,7 +186,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
         </div>
       </RouterLink>
 
-      <RouterLink to="/benchmarks" class="card group flex items-center gap-3 px-3.5 py-2.5 shadow-xs transition hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-sm dark:hover:border-amber-800">
+      <RouterLink to="/evals" class="card group flex items-center gap-3 px-3.5 py-2.5 shadow-xs transition hover:-translate-y-0.5 hover:border-amber-200 hover:shadow-sm dark:hover:border-amber-800">
         <span class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 ring-1 ring-amber-100 dark:bg-amber-950/60 dark:text-amber-400 dark:ring-amber-900">
           <Trophy class="size-4" />
         </span>
@@ -208,7 +199,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
         </div>
       </RouterLink>
 
-      <RouterLink to="/evals" class="card group flex items-center gap-3 px-3.5 py-2.5 shadow-xs transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-sm dark:hover:border-emerald-800">
+      <RouterLink to="/evals?view=tasks" class="card group flex items-center gap-3 px-3.5 py-2.5 shadow-xs transition hover:-translate-y-0.5 hover:border-emerald-200 hover:shadow-sm dark:hover:border-emerald-800">
         <span class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 ring-1 ring-emerald-100 dark:bg-emerald-950/60 dark:text-emerald-400 dark:ring-emerald-900">
           <FlaskConical class="size-4" />
         </span>
@@ -347,7 +338,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
                         : 'text-gray-500 dark:text-gray-400'
                     "
                   >
-                    {{ fmtValWithUnit(run.metrics[item.primary.key], item.primary.unit) }}
+                    {{ fmtScore(run.metrics[item.primary.key], item.primary.unit) }}
                   </span>
                 </RouterLink>
               </div>
@@ -394,7 +385,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
         <div>
           <div class="mb-2.5 flex items-center justify-between">
             <h2 class="section-title flex items-center gap-1.5 text-sm"><Trophy class="size-4 text-amber-500" />评测基准</h2>
-            <RouterLink to="/benchmarks" class="text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white">全部 →</RouterLink>
+            <RouterLink to="/evals" class="text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white">全部 →</RouterLink>
           </div>
           <div class="card divide-y divide-gray-100 shadow-xs dark:divide-gray-800">
             <RouterLink
@@ -413,7 +404,7 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
         <div>
           <div class="mb-2.5 flex items-center justify-between">
             <h2 class="section-title flex items-center gap-1.5 text-sm"><FlaskConical class="size-4 text-gray-400" />最近评测动态</h2>
-            <RouterLink to="/evals" class="text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white">全部 →</RouterLink>
+            <RouterLink to="/evals?view=tasks" class="text-xs text-gray-500 hover:text-gray-900 dark:hover:text-white">全部 →</RouterLink>
           </div>
           <div v-if="runs?.length" class="card divide-y divide-gray-100 shadow-xs dark:divide-gray-800">
             <RouterLink
@@ -427,9 +418,9 @@ const activeDonutSlices = computed(() => (donutTab.value === 'task' ? taskDonutS
                 <StatusBadge :status="r.status" kind="eval" class="shrink-0" />
               </div>
               <div class="mt-1 flex items-center justify-between gap-2 text-[11px] text-gray-500">
-                <span class="truncate">{{ (benches ?? allBench).find((b) => b.id === r.benchmarkId)?.displayName ?? r.benchmarkId }}</span>
+                <span class="truncate">{{ benches.find((b) => b.id === r.benchmarkId)?.displayName ?? r.benchmarkId }}</span>
                 <span v-if="r.status === 'succeeded' && primaryOf(r.benchmarkId)" class="mono shrink-0 font-medium text-emerald-600 dark:text-emerald-400">
-                  {{ fmtValWithUnit(r.metrics[primaryOf(r.benchmarkId)!.key], primaryOf(r.benchmarkId)!.unit) }}
+                  {{ fmtScore(r.metrics[primaryOf(r.benchmarkId)!.key], primaryOf(r.benchmarkId)!.unit) }}
                 </span>
                 <span v-else class="shrink-0 text-[10px] text-gray-400">{{ timeAgo(r.submittedAt) }}</span>
               </div>

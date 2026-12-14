@@ -8,3 +8,9 @@ backend/**/__pycache__
 backend/data
 backend/models
 backend/state
+
+backend/algorithms/**/weights/
+backend/algorithms/**/metadata/
+backend/algorithms/uploads/
+backend/algorithms/**/.venv/
+backend/algorithms/**/runs/

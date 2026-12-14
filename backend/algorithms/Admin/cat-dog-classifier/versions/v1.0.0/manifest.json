@@ -1,0 +1,20 @@
+{
+  "id": "Admin/cat-dog-classifier",
+  "version": "v1.0.0",
+  "entrypoint": "predictor.py",
+  "deliveryType": "python",
+  "config": {
+    "version": "v1.0.0",
+    "arch": "resnet18",
+    "weight_file": "v1.0.0_resnet18.pt",
+    "input_size": 224,
+    "gpu_mem": 1.5,
+    "changelog": "初始基线版本：ResNet-18 轻量级残差网络，冻结特征层仅微调分类头，主打低显存与高速推理",
+    "created_at": "2026-11-18T16:00:00+08:00",
+    "epochs": 2,
+    "lr": 0.0015,
+    "label_smoothing": 0.0,
+    "strong_aug": false
+  },
+  "weight": "v1.0.0_resnet18.pt"
+}

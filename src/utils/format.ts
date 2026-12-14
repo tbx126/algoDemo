@@ -78,3 +78,9 @@ export function fakeSha(seed: string, len = 64): string {
   for (let i = 0; i < len; i++) s += Math.floor(r() * 16).toString(16)
   return s
 }
+
+export function fmtScore(v: number | undefined, unit?: string): string {
+  const s = fmtMetric(v, unit)
+  if (s === '—' || !unit) return s
+  return unit === '%' ? `${s}%` : `${s} ${unit}`
+}

@@ -1,0 +1,18 @@
+{
+  "id": "Admin/power-lgbm-autoreg",
+  "name": "power-lgbm-autoreg",
+  "org": "Admin",
+  "task": "power-forecast",
+  "framework": "LightGBM",
+  "business": "production",
+  "summary": "忠实复现中电建原脚本自回归滚动策略（tail 滞后队列 + 风/光双 LightGBM），逐步递推未来 24 小时功率曲线。",
+  "displayName": "新能源功率预测（LightGBM 自回归滚动）",
+  "tags": [
+    "LightGBM",
+    "自回归滚动",
+    "新能源场站",
+    "NWP气象"
+  ],
+  "order": 8,
+  "defaultVersion": "v1.0.0"
+}

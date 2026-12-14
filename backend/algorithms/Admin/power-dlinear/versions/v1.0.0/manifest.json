@@ -1,0 +1,23 @@
+{
+  "id": "Admin/power-dlinear",
+  "version": "v1.0.0",
+  "entrypoint": "predictor.py",
+  "deliveryType": "python",
+  "weight": "v1.0.0_power_dlinear.pt",
+  "card": {
+    "name": "power-dlinear",
+    "displayName": "新能源短期功率时序预测（DLinear-NWP）",
+    "summary": "根据前一天 24h 实测与次日 24h NWP 气象预报，预测风电 / 光伏场站次日逐小时功率。",
+    "tags": [
+      "新能源场站",
+      "实时推理",
+      "NWP气象"
+    ],
+    "business": "production",
+    "codeFile": "predictor.py",
+    "likes": 16,
+    "downloads": 42,
+    "changelog": "在 Admin/wind-solar-power-dataset（仿真）训练集上真实训练 PowerDLinearNet（SmoothL1），按时间切分验证集，实现功率预测标准接口。",
+    "readme": "# power-dlinear（新能源短期功率预测 · DLinear-NWP）\n\n输入**前一天 24 小时实测**与**次日 24 小时 NWP 数值天气预报**，输出次日 24 个逐小时功率（MW）。本算法实现平台**新能源功率预测标准**接口，可以在任何符合标准的数据集上评测或推理。\n\n## 使用方法\n\n上传 24 行标准 CSV（第 h 行 = 前一天 h 时实测 + 次日 h 时 NWP 预报），并选择场站类型（风电 / 光伏）与装机容量：\n\n```\nhour,wind_speed_ms,irradiance_wm2,temp_c,humidity_pct,pressure_hpa,nwp_wind_ms,nwp_irr_wm2,power_mw\n```\n\n## 模型结构\n\n- **DLinear 分支**：前一天功率做滑动平均分解，趋势与季节两部分各用一个线性层外推次日曲线\n- **NWP 分支**：逐小时 NWP 预报与历史多变量（含一阶差分、场站类型）经 1D-CNN 输出逐小时修正\n- **全局门控**：池化全天特征，学习场站整体出力水平\n- 输出按装机容量归一化到 0–1 后再乘回容量\n\n## 训练方式\n\n- 只使用训练集；验证集取训练时段最后 20 天，并剔除与其时间重叠的窗口，避免相邻日数据互相泄露\n- 保存验证集损失最低的一轮\n"
+  }
+}

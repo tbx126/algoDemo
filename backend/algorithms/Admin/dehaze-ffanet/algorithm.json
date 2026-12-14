@@ -1,0 +1,25 @@
+{
+  "id": "Admin/dehaze-ffanet",
+  "name": "dehaze-ffanet",
+  "org": "Admin",
+  "task": "image-dehazing",
+  "framework": "PyTorch",
+  "business": "other",
+  "summary": "经典注意力 CNN 去雾算法（Qin et al., AAAI 2020）：引入通道注意力（CA）与像素注意力（PA）及多组特征融合，自适应处理空间不均匀浓雾。",
+  "displayName": "特征融合注意力去雾（FFA-Net）",
+  "tags": [
+    "真实部署",
+    "高精度"
+  ],
+  "labels": [
+    "轻雾",
+    "中雾",
+    "浓雾"
+  ],
+  "order": 3,
+  "defaultVersion": "v1.0.0",
+  "selfDeveloped": false,
+  "likes": 9,
+  "evalCount": 0,
+  "updatedAt": "2026-11-19T18:00:00+08:00"
+}
